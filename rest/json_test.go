@@ -1,0 +1,133 @@
+package rest
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRenderJSON(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		j := JSON{"key1": 1, "key2": "222"}
+		RenderJSON(w, j)
+	}))
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	assert.JSONEq(t, `{"key1":1,"key2":"222"}`+"\n", string(body))
+	assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
+}
+
+func TestRenderJSONWithStatus(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		j := JSON{"key1": 1, "key2": "222"}
+		RenderJSONWithStatus(w, http.StatusCreated, j)
+	}))
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusCreated, resp.StatusCode)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	assert.JSONEq(t, `{"key1":1,"key2":"222"}`+"\n", string(body))
+	assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
+}
+
+func TestRenderJSONFromBytes(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		RenderJSONFromBytes(w, []byte("some data"))
+	}))
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	assert.Equal(t, "some data", string(body))
+	assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
+}
+
+func TestRenderJSONWithHTML(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		j := JSON{"key1": "val1", "key2": 2.0, "html": `<div> blah </div>`}
+		RenderJSONWithHTML(w, j)
+	}))
+	defer ts.Close()
+
+	j1 := JSON{"key1": "val1", "key2": 2.0, "html": `<div> blah </div>`}
+
+	resp, err := http.Get(ts.URL)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+	j2 := JSON{}
+	err = json.Unmarshal(body, &j2)
+	require.NoError(t, err)
+
+	assert.Equal(t, j1, j2)
+	assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
+}
+
+func TestBindJSON(t *testing.T) {
+	buf := func(obj any) *bytes.Buffer {
+		b, _ := json.Marshal(obj)
+		return bytes.NewBuffer(b)
+	}
+
+	t.Run("ok", func(t *testing.T) {
+		reqObj := struct {
+			Name string `json:"name"`
+		}{
+			Name: "test",
+		}
+
+		validate := func(ctx context.Context, obj any) error {
+			assert.Equal(t, &reqObj, obj)
+			return nil
+		}
+		req, _ := http.NewRequest(http.MethodPost, "/", buf(reqObj))
+		assert.NoError(t, BindJSON(req, &reqObj, validate))
+	})
+
+	t.Run("validate error", func(t *testing.T) {
+		reqObj := struct {
+			Name string `json:"name"`
+		}{
+			Name: "test",
+		}
+
+		validate := func(ctx context.Context, obj any) error {
+			return errors.New("some error")
+		}
+		req, _ := http.NewRequest(http.MethodPost, "/", buf(reqObj))
+		assert.EqualError(t, BindJSON(req, &reqObj, validate), "some error")
+	})
+}

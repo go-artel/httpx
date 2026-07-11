@@ -1,0 +1,192 @@
+package middleware
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-artel/slogx"
+	"github.com/go-artel/slogx/logtest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+)
+
+func TestTracer(t *testing.T) {
+	t.Run("checks propagation", func(t *testing.T) {
+		tracerProvider := sdktrace.NewTracerProvider(
+			sdktrace.WithSampler(sdktrace.AlwaysSample()),
+			sdktrace.WithSyncer(tracetest.NewNoopExporter()),
+		)
+
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			span := trace.SpanFromContext(r.Context())
+			spanCtx := span.SpanContext()
+			assert.True(t, spanCtx.IsValid())
+			assert.Equal(t, "0af7651916cd43dd8448eb211c80319c", spanCtx.TraceID().String())
+		})
+
+		wrappedHandler := Wrap(
+			handler,
+			Tracer(
+				WithTracerProvider(tracerProvider),
+				WithPropagators(propagation.TraceContext{}),
+			),
+		)
+
+		rr := httptest.NewRecorder()
+		req, err := http.NewRequest(http.MethodGet, "/", http.NoBody)
+		require.NoError(t, err)
+		req.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+		wrappedHandler.ServeHTTP(rr, req)
+	})
+
+	t.Run("checks spans", func(t *testing.T) {
+		exporter := tracetest.NewInMemoryExporter()
+
+		tracerProvider := sdktrace.NewTracerProvider(
+			sdktrace.WithSampler(sdktrace.AlwaysSample()),
+			sdktrace.WithSyncer(exporter),
+		)
+
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte("hello world"))
+		})
+
+		wrappedHandler := Wrap(
+			handler,
+			Tracer(
+				WithTracerProvider(tracerProvider),
+				WithPropagators(propagation.TraceContext{}),
+			),
+		)
+
+		rr := httptest.NewRecorder()
+		req, err := http.NewRequest(http.MethodGet, "/", http.NoBody)
+		require.NoError(t, err)
+		req.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+		wrappedHandler.ServeHTTP(rr, req)
+
+		spans := exporter.GetSpans()
+		require.Len(t, spans, 1)
+
+		span := spans[0]
+		assert.Equal(t, "http_request", span.Name)
+		assert.Equal(t, trace.SpanKindServer, span.SpanKind)
+
+		exp := []attribute.KeyValue{
+			attribute.Key("http.request.method").String("GET"),
+			attribute.Key("url.path").String("/"),
+			attribute.Key("url.scheme").String("http"),
+			attribute.Key("network.protocol.version").String("1.1"),
+			attribute.Key("server.address").String(""),
+			attribute.Key("http.response.status_code").Int(400),
+			attribute.Key("http.response.body.size").Int(11),
+		}
+		assert.ElementsMatch(t, exp, span.Attributes)
+		// A 4xx is the client's fault: per the OTel conventions the server span
+		// status stays unset rather than being marked an error.
+		assert.Equal(t, codes.Unset, span.Status.Code)
+	})
+
+	t.Run("checks wrapping of quest body and response writer", func(t *testing.T) {
+		testCases := []struct {
+			name               string
+			handler            func(*testing.T) http.Handler
+			requestBody        io.Reader
+			expectedStatusCode int
+		}{
+			{
+				name: "implements flusher",
+				handler: func(t *testing.T) http.Handler {
+					return Tracer()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						assert.Implements(t, (*http.Flusher)(nil), w)
+					}))
+				},
+				expectedStatusCode: http.StatusOK,
+			},
+			{
+				name: "succeeds",
+				handler: func(t *testing.T) http.Handler {
+					return Tracer()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						assert.NotNil(t, r.Body)
+
+						b, err := io.ReadAll(r.Body)
+						assert.NoError(t, err)
+						assert.Equal(t, "hello world", string(b))
+					}))
+				},
+				requestBody:        strings.NewReader("hello world"),
+				expectedStatusCode: http.StatusOK,
+			},
+			{
+				name: "succeeds with a nil body",
+				handler: func(t *testing.T) http.Handler {
+					return Tracer()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						assert.Nil(t, r.Body)
+					}))
+				},
+				expectedStatusCode: http.StatusOK,
+			},
+			{
+				name: "succeeds with an http.NoBody",
+				handler: func(t *testing.T) http.Handler {
+					return Tracer()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						assert.Equal(t, http.NoBody, r.Body)
+					}))
+				},
+				requestBody:        http.NoBody,
+				expectedStatusCode: http.StatusOK,
+			},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				r, err := http.NewRequest(http.MethodGet, "http://localhost/", tc.requestBody)
+				require.NoError(t, err)
+
+				rr := httptest.NewRecorder()
+				tc.handler(t).ServeHTTP(rr, r)
+				assert.Equal(t, tc.expectedStatusCode, rr.Result().StatusCode)
+			})
+		}
+	})
+
+	t.Run("checks context trace id", func(t *testing.T) {
+		tracerProvider := sdktrace.NewTracerProvider(
+			sdktrace.WithSampler(sdktrace.AlwaysSample()),
+			sdktrace.WithBatcher(tracetest.NewNoopExporter()),
+		)
+
+		log, rec := logtest.New()
+
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			slogx.With(log, r.Context()).Info("test")
+			assert.Equal(t, 1, rec.Len())
+			entry := rec.All()[0]
+			assert.Equal(t, "test", entry.Message)
+			assert.Equal(t, "0af7651916cd43dd8448eb211c80319c", entry.Attrs["trace_id"])
+		})
+
+		wrappedHandler := Wrap(
+			handler,
+			Tracer(
+				WithTracerProvider(tracerProvider),
+				WithPropagators(propagation.TraceContext{}),
+			),
+		)
+
+		rr := httptest.NewRecorder()
+		req, err := http.NewRequest(http.MethodGet, "/", http.NoBody)
+		require.NoError(t, err)
+		req.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+		wrappedHandler.ServeHTTP(rr, req)
+	})
+}

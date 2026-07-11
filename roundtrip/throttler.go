@@ -1,0 +1,30 @@
+package roundtrip
+
+import (
+	"fmt"
+	"net/http"
+
+	"golang.org/x/sync/semaphore"
+)
+
+// Throttler function creates a middleware function that limits the number of concurrent requests
+// to the provided limit. If limit is less than or equal to 0, the middleware allows all requests.
+func Throttler(limit int64) func(next http.RoundTripper) http.RoundTripper {
+	if limit <= 0 {
+		return func(next http.RoundTripper) http.RoundTripper { return next }
+	}
+
+	sema := semaphore.NewWeighted(limit)
+	fn := func(next http.RoundTripper) http.RoundTripper {
+		return Func(func(req *http.Request) (*http.Response, error) {
+			if err := sema.Acquire(req.Context(), 1); err != nil {
+				return nil, fmt.Errorf("throttler semaphore acquire: %w", err)
+			}
+			defer sema.Release(1)
+
+			return next.RoundTrip(req)
+		})
+	}
+
+	return fn
+}
