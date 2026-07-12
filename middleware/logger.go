@@ -33,12 +33,12 @@ func RequestLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Ha
 
 			reqInfo, err := httpx.ExtractRequestInfo(r, maxBodySize)
 			if err != nil {
-				slogx.With(log, ctx).LogAttrs(
+				log.LogAttrs(
 					ctx, slog.LevelWarn,
 					"Failed to get request info",
 					slog.String("url", r.URL.String()),
 					slog.String("from", r.RemoteAddr),
-					slog.Any("error", err),
+					slogx.Error(err),
 				)
 
 				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
@@ -47,7 +47,7 @@ func RequestLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Ha
 			}
 
 			ctx = slogx.ContextWithAttrs(ctx, slog.Any("request", reqInfo))
-			slogx.With(log, ctx).LogAttrs(ctx, slog.LevelDebug, "Received request")
+			log.LogAttrs(ctx, slog.LevelDebug, "Received request", slog.Any("request", reqInfo))
 
 			next.ServeHTTP(w, r.WithContext(ctx))
 		}
@@ -65,7 +65,6 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
-			l := slogx.With(log, ctx)
 
 			body := &bodyBuffer{limit: maxBodySize}
 			{
@@ -107,7 +106,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 			}
 
 			// skip additional processing if log level is not enabled
-			if !l.Enabled(ctx, logLevel) {
+			if !log.Enabled(ctx, logLevel) {
 				return
 			}
 
@@ -122,7 +121,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 				respInfo.Body = body.buf.Bytes()
 			}
 
-			l.LogAttrs(
+			log.LogAttrs(
 				ctx, logLevel, "Generated response",
 				slog.Duration("duration", time.Since(start)),
 				slog.Any("response", respInfo),

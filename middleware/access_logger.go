@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/go-artel/httpx"
-	"github.com/go-artel/slogx"
 )
 
 // AccessLogger is a middleware handler that implements access logging in structured format.
@@ -25,7 +24,7 @@ func AccessLogger(log *slog.Logger) func(http.Handler) http.Handler {
 			}
 
 			ctx := r.Context()
-			slogx.With(log, ctx).LogAttrs(
+			log.LogAttrs(
 				ctx, slog.LevelInfo,
 				"Request processed",
 				slog.String("remote_addr", r.RemoteAddr),

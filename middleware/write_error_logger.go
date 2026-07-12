@@ -17,8 +17,8 @@ func WriteErrorLogger(log *slog.Logger) func(http.Handler) http.Handler {
 
 			if err := wrw.Error(); err != nil {
 				ctx := r.Context()
-				slogx.With(log, ctx).LogAttrs(ctx, slog.LevelError,
-					"Failed to write response", slog.Any("error", err))
+				log.LogAttrs(ctx, slog.LevelError,
+					"Failed to write response", slogx.Error(err))
 			}
 		}
 

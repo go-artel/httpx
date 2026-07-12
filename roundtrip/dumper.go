@@ -31,20 +31,20 @@ func RequestDumper(maxBodySize int, log *slog.Logger) func(http.RoundTripper) ht
 
 			dump, err := httpx.DumpRequest(req, maxBodySize)
 			if err != nil {
-				slogx.With(log, ctx).LogAttrs(
+				log.LogAttrs(
 					ctx, slog.LevelWarn,
 					"Failed to dump request",
 					slog.String("url", req.URL.String()),
 					slog.String("from", req.RemoteAddr),
 					slog.String("request", string(dump)),
-					slog.Any("error", err),
+					slogx.Error(err),
 				)
 
 				return nil, fmt.Errorf("failed to dump request: %w", err)
 			}
 
 			ctx = slogx.ContextWithAttrs(ctx, slog.String("request_dump", string(dump)))
-			slogx.With(log, ctx).LogAttrs(ctx, slog.LevelDebug, "Sending HTTP request")
+			log.LogAttrs(ctx, slog.LevelDebug, "Sending HTTP request", slog.String("request_dump", string(dump)))
 
 			return next.RoundTrip(req.WithContext(ctx))
 		}
@@ -61,13 +61,12 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 	return func(next http.RoundTripper) http.RoundTripper {
 		fn := func(req *http.Request) (*http.Response, error) {
 			ctx := req.Context()
-			l := slogx.With(log, ctx)
 
 			start := time.Now()
 
 			resp, err := next.RoundTrip(req)
 			if err != nil {
-				l.LogAttrs(ctx, slog.LevelWarn, "Request failed", slog.Any("error", err))
+				log.LogAttrs(ctx, slog.LevelWarn, "Request failed", slogx.Error(err))
 				return resp, err
 			}
 
@@ -80,7 +79,7 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 			}
 
 			// skip additional processing if log level is not enabled
-			if !l.Enabled(ctx, logLevel) {
+			if !log.Enabled(ctx, logLevel) {
 				return resp, nil
 			}
 
@@ -93,19 +92,19 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 
 			dump, err := httpx.DumpResponse(resp, maxSize)
 			if err != nil {
-				l.LogAttrs(
+				log.LogAttrs(
 					ctx, slog.LevelWarn,
 					"Failed to dump response",
 					slog.String("url", req.URL.String()),
 					slog.String("from", req.RemoteAddr),
 					slog.String("response", string(dump)),
-					slog.Any("error", err),
+					slogx.Error(err),
 				)
 
 				return nil, fmt.Errorf("failed to dump response: %w", err)
 			}
 
-			l.LogAttrs(
+			log.LogAttrs(
 				ctx, logLevel, "Received HTTP response",
 				slog.Duration("duration", time.Since(start)),
 				slog.String("response_dump", string(dump)),

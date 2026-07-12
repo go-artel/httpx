@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-artel/slogx"
 	"github.com/go-artel/slogx/logtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +28,8 @@ func TestDumper(t *testing.T) {
 		}, nil
 	})
 
-	log, logs := logtest.New()
+	base, logs := logtest.New()
+	log := slog.New(slogx.NewHandler(base.Handler()))
 
 	req, _ := http.NewRequest(http.MethodGet, "/blah", strings.NewReader("request body"))
 	resp, err := Wrap(rt, Dumper(-1, log)).RoundTrip(req)

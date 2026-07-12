@@ -24,16 +24,16 @@ func BodySizeLimiter(limit int64, log *slog.Logger) func(http.Handler) http.Hand
 			// check limit of the actual body
 			content, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 			if err != nil {
-				slogx.With(log, ctx).LogAttrs(ctx, slog.LevelWarn,
-					"Failed to read request body", slog.Any("error", err))
+				log.LogAttrs(ctx, slog.LevelWarn,
+					"Failed to read request body", slogx.Error(err))
 				w.WriteHeader(http.StatusServiceUnavailable)
 
 				return
 			}
 
 			if err := r.Body.Close(); err != nil { // the original body already consumed
-				slogx.With(log, ctx).LogAttrs(ctx, slog.LevelWarn,
-					"Failed to close request body", slog.Any("error", err))
+				log.LogAttrs(ctx, slog.LevelWarn,
+					"Failed to close request body", slogx.Error(err))
 			}
 
 			if int64(len(content)) > limit {

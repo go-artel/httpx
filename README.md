@@ -203,12 +203,24 @@ on their own:
 
 ## Logging
 
-The logging middleware pair with [slogx](https://github.com/go-artel/slogx):
-context attributes attach to every log line on the server and on the client,
-so a request can be followed across services. `Tracer` puts the active span in
-the request context and stamps nothing into the logs — correlation is a
-`slogx.WithExtractor` you install once on your logger, which reads the live
-span at log time (so nested client spans correlate too):
+Every middleware logs through the plain `*slog.Logger` you pass in — one
+mechanism, `log.LogAttrs(ctx, ...)`, nothing else. Each line always carries its
+own attributes (the request line its request info, the response line its
+response info), with any logger.
+
+Cross-cutting enrichment is the application's opt-in: install
+[slogx](https://github.com/go-artel/slogx)`.NewHandler` on your logger and the
+context does the rest — httpx stamps `request`/`request_dump`/`retry_attempt`
+into the request context via `slogx.ContextWithAttrs`, so they attach to every
+line logged under that context: httpx's own lines *and* your handler's. It
+works no matter how many decorators wrap your handler — enrichment rides the
+standard `Handle(ctx, record)` contract, not type detection. Without a
+context-aware handler those context attributes simply stay off the lines.
+
+`Tracer` follows the same rule: it puts the active span in the request context
+and stamps nothing into the logs — correlation is a `slogx.WithExtractor` you
+install once on your logger, which reads the live span at log time (so nested
+client spans correlate too):
 
 ```go
 log := slog.New(slogx.NewHandler(jsonHandler, slogx.WithExtractor(traceFields)))

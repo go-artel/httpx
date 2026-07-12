@@ -31,19 +31,19 @@ func RequestLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) ht
 
 			reqInfo, err := httpx.ExtractRequestInfo(req, maxBodySize)
 			if err != nil {
-				slogx.With(log, ctx).LogAttrs(
+				log.LogAttrs(
 					ctx, slog.LevelWarn,
 					"Failed to get request info",
 					slog.String("url", req.URL.String()),
 					slog.String("from", req.RemoteAddr),
-					slog.Any("error", err),
+					slogx.Error(err),
 				)
 
 				return nil, fmt.Errorf("failed to get request info: %w", err)
 			}
 
 			ctx = slogx.ContextWithAttrs(ctx, slog.Any("request", reqInfo))
-			slogx.With(log, ctx).LogAttrs(ctx, slog.LevelDebug, "Sending HTTP request")
+			log.LogAttrs(ctx, slog.LevelDebug, "Sending HTTP request", slog.Any("request", reqInfo))
 
 			return next.RoundTrip(req.WithContext(ctx))
 		}
@@ -68,7 +68,6 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 	return func(next http.RoundTripper) http.RoundTripper {
 		fn := func(req *http.Request) (*http.Response, error) {
 			ctx := req.Context()
-			l := slogx.With(log, ctx)
 
 			start := time.Now()
 
@@ -76,7 +75,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 			if err != nil {
 				attrs := []slog.Attr{
 					slog.Duration("duration", time.Since(start)),
-					slog.Any("error", err),
+					slogx.Error(err),
 				}
 
 				if resp != nil {
@@ -87,7 +86,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 					}
 				}
 
-				l.LogAttrs(ctx, slog.LevelWarn, "Request failed", attrs...)
+				log.LogAttrs(ctx, slog.LevelWarn, "Request failed", attrs...)
 
 				return resp, err
 			}
@@ -101,7 +100,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 			}
 
 			// skip additional processing if log level is not enabled
-			if !l.Enabled(ctx, logLevel) {
+			if !log.Enabled(ctx, logLevel) {
 				return resp, nil
 			}
 
@@ -109,18 +108,18 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 
 			respInfo, err := httpx.ExtractResponseInfo(resp, maxSize)
 			if err != nil {
-				l.LogAttrs(
+				log.LogAttrs(
 					ctx, slog.LevelWarn,
 					"Failed to get response info",
 					slog.String("host", req.Host),
 					slog.String("url", req.URL.String()),
-					slog.Any("error", err),
+					slogx.Error(err),
 				)
 
 				return nil, fmt.Errorf("failed to get response info: %w", err)
 			}
 
-			l.LogAttrs(
+			log.LogAttrs(
 				ctx, logLevel, "Received HTTP response",
 				slog.Duration("duration", time.Since(start)),
 				slog.Any("response", respInfo),

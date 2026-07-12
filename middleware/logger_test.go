@@ -32,7 +32,8 @@ func TestLogger(t *testing.T) {
 		w.Write([]byte(`{"msg":"ok"}`))
 	})
 
-	log, rec := logtest.New()
+	base, rec := logtest.New()
+	log := slog.New(slogx.NewHandler(base.Handler()))
 
 	ts := httptest.NewServer(Wrap(handler, Logger(-1, log)))
 	defer ts.Close()
@@ -519,4 +520,32 @@ func BenchmarkResponseLogger(b *testing.B) {
 		rr := httptest.NewRecorder()
 		wrappedHandler.ServeHTTP(rr, req)
 	}
+}
+
+func TestLoggerWithoutContextAwareHandler(t *testing.T) {
+	// With a plain handler each line carries only its own attributes: the
+	// response line does not repeat the request info — cross-line context
+	// enrichment is the application's opt-in via slogx.NewHandler.
+	log, rec := logtest.New()
+
+	ts := httptest.NewServer(Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), Logger(-1, log)))
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	require.Len(t, rec.All(), 2)
+
+	reqLine := rec.All()[0]
+	assert.Equal(t, "Received request", reqLine.Message)
+	_, ok := reqLine.Attr("request")
+	assert.True(t, ok, "the request line carries its own request info explicitly")
+
+	respLine := rec.All()[1]
+	assert.Equal(t, "Generated response", respLine.Message)
+	_, ok = respLine.Attr("request")
+	assert.False(t, ok, "cross-line context attributes require a context-aware handler")
 }

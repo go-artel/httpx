@@ -5,8 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
-
-	"github.com/go-artel/slogx"
 )
 
 // Recoverer is a middleware handler that recovers from panics in the application.
@@ -19,7 +17,7 @@ func Recoverer(log *slog.Logger) func(http.Handler) http.Handler {
 					ctx := r.Context()
 
 					if err, ok := rvr.(error); ok && errors.Is(err, http.ErrAbortHandler) {
-						slogx.With(log, ctx).LogAttrs(
+						log.LogAttrs(
 							ctx, slog.LevelError,
 							"Request aborted",
 							slog.String("protocol", r.Proto),
@@ -32,7 +30,7 @@ func Recoverer(log *slog.Logger) func(http.Handler) http.Handler {
 						panic(rvr)
 					}
 
-					slogx.With(log, ctx).LogAttrs(
+					log.LogAttrs(
 						ctx, slog.LevelError,
 						"Request panic",
 						slog.String("protocol", r.Proto),

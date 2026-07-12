@@ -32,13 +32,13 @@ func RequestDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.Ha
 
 			dump, err := httpx.DumpRequest(r, maxBodySize)
 			if err != nil {
-				slogx.With(log, ctx).LogAttrs(
+				log.LogAttrs(
 					ctx, slog.LevelWarn,
 					"Failed to dump request",
 					slog.String("url", r.URL.String()),
 					slog.String("from", r.RemoteAddr),
 					slog.String("request", string(dump)),
-					slog.Any("error", err),
+					slogx.Error(err),
 				)
 				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 
@@ -46,7 +46,7 @@ func RequestDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.Ha
 			}
 
 			ctx = slogx.ContextWithAttrs(ctx, slog.String("request_dump", string(dump)))
-			slogx.With(log, ctx).LogAttrs(ctx, slog.LevelDebug, "Received request")
+			log.LogAttrs(ctx, slog.LevelDebug, "Received request", slog.String("request_dump", string(dump)))
 
 			next.ServeHTTP(w, r.WithContext(ctx))
 		}
@@ -63,7 +63,6 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
-			l := slogx.With(log, ctx)
 
 			body := &bodyBuffer{limit: maxBodySize}
 			{
@@ -105,7 +104,7 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 			}
 
 			// skip additional processing if log level is not enabled
-			if !l.Enabled(ctx, logLevel) {
+			if !log.Enabled(ctx, logLevel) {
 				return
 			}
 
@@ -122,7 +121,7 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 			dump, _ := httpx.DumpResponse(fakeResp, 0) //nolint:errcheck // should never fail
 			dump = append(dump, body.buf.Bytes()...)
 
-			l.LogAttrs(
+			log.LogAttrs(
 				ctx, logLevel, "Generated response",
 				slog.Int("status_code", wrw.Status()),
 				slog.Duration("duration", time.Since(start)),

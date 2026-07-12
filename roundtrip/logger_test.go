@@ -25,7 +25,8 @@ func TestLogger(t *testing.T) {
 		}, nil
 	})
 
-	log, logs := logtest.New()
+	base, logs := logtest.New()
+	log := slog.New(slogx.NewHandler(base.Handler()))
 
 	req, _ := http.NewRequest(http.MethodGet, "/blah", strings.NewReader("request body"))
 	resp, err := Wrap(rt, Logger(-1, log)).RoundTrip(req)
