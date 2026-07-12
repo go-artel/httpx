@@ -23,8 +23,9 @@ timeouts — all as plain `func(http.Handler) http.Handler` and
   `http.RoundTripper` middleware.
 - **Observability first.** Logging goes through `log/slog`, enriched from
   context via [slogx](https://github.com/go-artel/slogx) so cross-cutting
-  fields like `trace_id` attach to every line; tracing and metrics follow the
-  OpenTelemetry semantic conventions.
+  fields attach to every line; tracing and metrics follow the OpenTelemetry
+  semantic conventions, and log↔trace correlation plugs in as a
+  `slogx.WithExtractor` (see Logging).
 - **Lean dependencies.** Runtime dependencies are OpenTelemetry, slogx, and
   `golang.org/x` — no compression codecs, no metrics backends, nothing you
   didn't ask for.
@@ -203,14 +204,35 @@ on their own:
 ## Logging
 
 The logging middleware pair with [slogx](https://github.com/go-artel/slogx):
-context attributes such as `trace_id` (added by `Tracer`) attach to every log
-line on the server and on the client, so a request can be followed across
-services. A `POST /echo` handled by the quick-start server logs roughly:
+context attributes attach to every log line on the server and on the client,
+so a request can be followed across services. `Tracer` puts the active span in
+the request context and stamps nothing into the logs — correlation is a
+`slogx.WithExtractor` you install once on your logger, which reads the live
+span at log time (so nested client spans correlate too):
+
+```go
+log := slog.New(slogx.NewHandler(jsonHandler, slogx.WithExtractor(traceFields)))
+
+// traceFields lives in your module.
+func traceFields(ctx context.Context) []slog.Attr {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return nil
+	}
+
+	return []slog.Attr{
+		slog.String("trace_id", sc.TraceID().String()),
+		slog.String("span_id", sc.SpanID().String()),
+	}
+}
+```
+
+A `POST /echo` handled by the quick-start server then logs roughly:
 
 ```json
-{"level":"DEBUG","msg":"Received request","trace_id":"357570a3...","request":{"method":"POST","url":"/echo","header":{"Content-Type":"application/json"},"body":{"message":"hi"}}}
-{"level":"DEBUG","msg":"Generated response","trace_id":"357570a3...","duration":"23µs","response":{"status_code":200,"body":{"message":"hi"}}}
-{"level":"INFO","msg":"Request processed","trace_id":"357570a3...","method":"POST","url":"/echo","status_code":200,"duration":"82µs"}
+{"level":"DEBUG","msg":"Received request","trace_id":"357570a3...","span_id":"b7ad6b71...","request":{"method":"POST","url":"/echo","header":{"Content-Type":"application/json"},"body":{"message":"hi"}}}
+{"level":"DEBUG","msg":"Generated response","trace_id":"357570a3...","span_id":"b7ad6b71...","duration":"23µs","response":{"status_code":200,"body":{"message":"hi"}}}
+{"level":"INFO","msg":"Request processed","trace_id":"357570a3...","span_id":"b7ad6b71...","method":"POST","url":"/echo","status_code":200,"duration":"82µs"}
 ```
 
 `Logger` escalates the "Generated response" level with the status code — `4xx`

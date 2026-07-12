@@ -2,11 +2,9 @@ package roundtrip
 
 import (
 	"io"
-	"log/slog"
 	"net/http"
 
 	"github.com/go-artel/httpx/internal/semconv"
-	"github.com/go-artel/slogx"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -87,7 +85,6 @@ func Tracer(opts ...TracerOption) func(http.RoundTripper) http.RoundTripper {
 
 			ctx := req.Context()
 			ctx, span := tracer.Start(ctx, cfg.spanNameFormatter(req), spanOpts...)
-			ctx = slogx.ContextWithAttrs(ctx, slog.String("trace_id", span.SpanContext().TraceID().String()))
 			req = req.Clone(ctx) // According to RoundTripper spec, we shouldn't modify the origin request.
 			span.SetAttributes(semconv.ClientRequestAttrs(req)...)
 			cfg.propagators.Inject(ctx, propagation.HeaderCarrier(req.Header))

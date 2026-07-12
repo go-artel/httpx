@@ -3,12 +3,10 @@ package middleware
 import (
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 
 	"github.com/go-artel/httpx"
 	"github.com/go-artel/httpx/internal/semconv"
-	"github.com/go-artel/slogx"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -101,8 +99,6 @@ func Tracer(opts ...TracerOption) func(http.Handler) http.Handler {
 
 			ctx, span := tracer.Start(ctx, "http_request", spanOpts...)
 			defer span.End()
-
-			ctx = slogx.ContextWithAttrs(ctx, slog.String("trace_id", span.SpanContext().TraceID().String()))
 
 			bw := newBodyWrapper(r)
 			wrw := httpx.NewWrapResponseWriter(w, r.ProtoMajor)

@@ -1,7 +1,9 @@
 package roundtrip
 
 import (
+	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -110,7 +112,7 @@ func TestTracer(t *testing.T) {
 		assert.ElementsMatch(t, exp, span.Attributes)
 	})
 
-	t.Run("checks context trace id", func(t *testing.T) {
+	t.Run("trace correlation via slogx extractor", func(t *testing.T) {
 		prop := propagation.TraceContext{}
 		tracerProvider := sdktrace.NewTracerProvider(
 			sdktrace.WithSampler(sdktrace.AlwaysSample()),
@@ -121,14 +123,20 @@ func TestTracer(t *testing.T) {
 			WithPropagators(prop),
 		}
 
-		log, logs := logtest.New()
+		// Tracer stamps nothing into the log context — correlation is the
+		// extractor's job, reading the live client span at Handle time.
+		base, logs := logtest.New()
+		log := slog.New(slogx.NewHandler(base.Handler(), slogx.WithExtractor(traceFields)))
 
 		mdw := Func(func(r *http.Request) (*http.Response, error) {
-			slogx.With(log, r.Context()).Info("test")
+			log.InfoContext(r.Context(), "test")
 			require.Len(t, logs.All(), 1)
 			entry := logs.All()[0]
 			assert.Equal(t, "test", entry.Message)
-			assert.Equal(t, "0af7651916cd43dd8448eb211c80319c", nested(entry.Attrs, "trace_id"))
+			assert.Equal(t, "0af7651916cd43dd8448eb211c80319c", entry.Attrs["trace_id"])
+			spanID, ok := entry.Attr("span_id")
+			assert.True(t, ok)
+			assert.NotEqual(t, "b7ad6b7169203331", spanID, "the extractor sees the client span, not the propagated parent")
 
 			return &http.Response{StatusCode: http.StatusOK}, nil
 		})
@@ -205,4 +213,18 @@ func TestTracer(t *testing.T) {
 
 		assert.Equal(t, expectedRequest, r)
 	})
+}
+
+// traceFields is the extractor an application installs to correlate logs with
+// the active span; the middleware itself stamps nothing.
+func traceFields(ctx context.Context) []slog.Attr {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return nil
+	}
+
+	return []slog.Attr{
+		slog.String("trace_id", sc.TraceID().String()),
+		slog.String("span_id", sc.SpanID().String()),
+	}
 }

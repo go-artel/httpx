@@ -1,7 +1,9 @@
 package middleware
 
 import (
+	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -159,20 +161,28 @@ func TestTracer(t *testing.T) {
 		}
 	})
 
-	t.Run("checks context trace id", func(t *testing.T) {
+	t.Run("trace correlation via slogx extractor", func(t *testing.T) {
 		tracerProvider := sdktrace.NewTracerProvider(
 			sdktrace.WithSampler(sdktrace.AlwaysSample()),
 			sdktrace.WithBatcher(tracetest.NewNoopExporter()),
 		)
 
-		log, rec := logtest.New()
+		// Tracer stamps nothing into the log context — correlation is the
+		// extractor's job, reading the live span at Handle time.
+		base, rec := logtest.New()
+		log := slog.New(slogx.NewHandler(base.Handler(), slogx.WithExtractor(traceFields)))
 
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			slogx.With(log, r.Context()).Info("test")
-			assert.Equal(t, 1, rec.Len())
+			log.InfoContext(r.Context(), "test")
+			if !assert.Equal(t, 1, rec.Len()) {
+				return
+			}
 			entry := rec.All()[0]
 			assert.Equal(t, "test", entry.Message)
 			assert.Equal(t, "0af7651916cd43dd8448eb211c80319c", entry.Attrs["trace_id"])
+			spanID, ok := entry.Attr("span_id")
+			assert.True(t, ok)
+			assert.NotEqual(t, "b7ad6b7169203331", spanID, "the extractor sees the server span, not the propagated parent")
 		})
 
 		wrappedHandler := Wrap(
@@ -189,4 +199,18 @@ func TestTracer(t *testing.T) {
 		req.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
 		wrappedHandler.ServeHTTP(rr, req)
 	})
+}
+
+// traceFields is the extractor an application installs to correlate logs with
+// the active span; the middleware itself stamps nothing.
+func traceFields(ctx context.Context) []slog.Attr {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return nil
+	}
+
+	return []slog.Attr{
+		slog.String("trace_id", sc.TraceID().String()),
+		slog.String("span_id", sc.SpanID().String()),
+	}
 }
