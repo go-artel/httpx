@@ -124,7 +124,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 
 			l.LogAttrs(
 				ctx, logLevel, "Generated response",
-				slog.Float64("execution_time", time.Since(start).Seconds()),
+				slog.Duration("duration", time.Since(start)),
 				slog.Any("response", respInfo),
 			)
 		}

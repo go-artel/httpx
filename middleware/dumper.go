@@ -125,7 +125,7 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 			l.LogAttrs(
 				ctx, logLevel, "Generated response",
 				slog.Int("status_code", wrw.Status()),
-				slog.Float64("execution_time", time.Since(start).Seconds()),
+				slog.Duration("duration", time.Since(start)),
 				slog.String("response_dump", string(dump)),
 			)
 		}

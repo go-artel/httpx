@@ -381,7 +381,7 @@ func TestResponseLogger(t *testing.T) {
 		loggedErr, ok := entry.Attrs["error"].(error)
 		require.True(t, ok)
 		require.EqualError(t, loggedErr, giveErr.Error())
-		assert.Contains(t, entry.Attrs, "execution_time")
+		assert.Contains(t, entry.Attrs, "duration")
 		assert.NotContains(t, entry.Attrs, "response")
 	})
 
@@ -417,7 +417,7 @@ func TestResponseLogger(t *testing.T) {
 		loggedErr, ok := entry.Attrs["error"].(error)
 		require.True(t, ok)
 		require.EqualError(t, loggedErr, giveErr.Error())
-		assert.Contains(t, entry.Attrs, "execution_time")
+		assert.Contains(t, entry.Attrs, "duration")
 		assert.Contains(t, entry.Attrs, "response")
 
 		act := entry.Attrs["response"].(map[string]any)

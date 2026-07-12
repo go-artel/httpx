@@ -209,7 +209,7 @@ services. A `POST /echo` handled by the quick-start server logs roughly:
 
 ```json
 {"level":"DEBUG","msg":"Received request","trace_id":"357570a3...","request":{"method":"POST","url":"/echo","header":{"Content-Type":"application/json"},"body":{"message":"hi"}}}
-{"level":"DEBUG","msg":"Generated response","trace_id":"357570a3...","execution_time":0.000023,"response":{"status_code":200,"body":{"message":"hi"}}}
+{"level":"DEBUG","msg":"Generated response","trace_id":"357570a3...","duration":"23µs","response":{"status_code":200,"body":{"message":"hi"}}}
 {"level":"INFO","msg":"Request processed","trace_id":"357570a3...","method":"POST","url":"/echo","status_code":200,"duration":"82µs"}
 ```
 

@@ -75,7 +75,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 			resp, err := next.RoundTrip(req)
 			if err != nil {
 				attrs := []slog.Attr{
-					slog.Float64("execution_time", time.Since(start).Seconds()),
+					slog.Duration("duration", time.Since(start)),
 					slog.Any("error", err),
 				}
 
@@ -122,7 +122,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 
 			l.LogAttrs(
 				ctx, logLevel, "Received HTTP response",
-				slog.Float64("execution_time", time.Since(start).Seconds()),
+				slog.Duration("duration", time.Since(start)),
 				slog.Any("response", respInfo),
 			)
 

@@ -107,7 +107,7 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 
 			l.LogAttrs(
 				ctx, logLevel, "Received HTTP response",
-				slog.Float64("execution_time", time.Since(start).Seconds()),
+				slog.Duration("duration", time.Since(start)),
 				slog.String("response_dump", string(dump)),
 			)
 
