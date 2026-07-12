@@ -3,7 +3,7 @@ module github.com/go-artel/httpx
 go 1.25.0
 
 require (
-	github.com/go-artel/slogx v0.2.0
+	github.com/go-artel/slogx v0.3.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/stretchr/testify v1.11.1
 	go.opentelemetry.io/otel v1.44.0
