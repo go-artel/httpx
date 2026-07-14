@@ -187,7 +187,10 @@ Content-Length: 0
 
 `
 
-		require.Equal(t, 1, rec.Len())
+		// The hijacked ws response bytes travel over the raw TCP conn, so the
+		// client can close before the server goroutine reaches log.LogAttrs.
+		// Wait for the entry instead of racing it.
+		require.Eventually(t, func() bool { return rec.Len() == 1 }, time.Second, 5*time.Millisecond)
 		assert.Equal(t, exp, normalizeLineEndings(rec.All()[0].Attrs["response_dump"].(string)))
 	})
 }
