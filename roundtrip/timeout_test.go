@@ -72,3 +72,66 @@ func TestTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestTimeoutBodyDoesNotAdvertiseWriter(t *testing.T) {
+	next := Func(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("payload"))}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+
+	resp, err := Timeout(time.Second)(next).RoundTrip(req)
+	require.NoError(t, err)
+
+	_, ok := resp.Body.(io.Writer)
+	assert.False(t, ok, "a non-writable body must not be widened to io.Writer")
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, "payload", string(body))
+}
+
+func TestTimeoutBodyKeepsWriter(t *testing.T) {
+	rw := &readWriteCloserBody{r: strings.NewReader("payload")}
+	next := Func(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusSwitchingProtocols, Body: rw}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+
+	resp, err := Timeout(time.Second)(next).RoundTrip(req)
+	require.NoError(t, err)
+
+	w, ok := resp.Body.(io.Writer)
+	require.True(t, ok, "a writable body (protocol switch) must stay writable")
+
+	n, err := w.Write([]byte("ping"))
+	require.NoError(t, err)
+	assert.Equal(t, 4, n)
+	assert.Equal(t, "ping", rw.written.String())
+}
+
+// readWriteCloserBody imitates the io.ReadWriteCloser body of a protocol-switch
+// response.
+type readWriteCloserBody struct {
+	r       io.Reader
+	written strings.Builder
+	closed  bool
+}
+
+func (b *readWriteCloserBody) Read(p []byte) (int, error) {
+	return b.r.Read(p)
+}
+
+func (b *readWriteCloserBody) Write(p []byte) (int, error) {
+	return b.written.Write(p)
+}
+
+func (b *readWriteCloserBody) Close() error {
+	b.closed = true
+
+	return nil
+}

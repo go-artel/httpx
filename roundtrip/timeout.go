@@ -8,7 +8,10 @@ import (
 )
 
 // Timeout function wraps an existing http.RoundTripper and adds timeout to it.
-// If timeout is reached, the request will be canceled and the response body will be closed.
+// The timeout covers the whole exchange including reading the response body:
+// the request context is cancelled once timeout elapses, and the timer is
+// released when the caller closes the response body. The middleware itself
+// never closes the body.
 func Timeout(timeout time.Duration) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		fn := func(req *http.Request) (*http.Response, error) {
@@ -20,10 +23,7 @@ func Timeout(timeout time.Duration) func(http.RoundTripper) http.RoundTripper {
 				return nil, err
 			}
 
-			resp.Body = &closeNotifierReadCloser{
-				body:    resp.Body,
-				onClose: cancel,
-			}
+			resp.Body = newCloseNotifierBody(resp.Body, cancel)
 
 			return resp, nil
 		}
@@ -32,17 +32,23 @@ func Timeout(timeout time.Duration) func(http.RoundTripper) http.RoundTripper {
 	}
 }
 
+// newCloseNotifierBody wraps body so that onClose fires on Close. The wrapper
+// advertises io.Writer only when the underlying body implements it (a protocol
+// switch), mirroring newWrappedBody in tracer.go.
+func newCloseNotifierBody(body io.ReadCloser, onClose func()) io.ReadCloser {
+	wrapped := &closeNotifierReadCloser{body: body, onClose: onClose}
+	if _, ok := body.(io.Writer); ok {
+		return &closeNotifierReadWriteCloser{closeNotifierReadCloser: wrapped}
+	}
+
+	return wrapped
+}
+
 var _ io.ReadCloser = (*closeNotifierReadCloser)(nil)
 
 type closeNotifierReadCloser struct {
 	onClose func()
 	body    io.ReadCloser
-}
-
-var _ io.ReadWriteCloser = &closeNotifierReadCloser{}
-
-func (c *closeNotifierReadCloser) Write(p []byte) (int, error) {
-	return c.body.(io.Writer).Write(p) //nolint:errcheck // return err to caller
 }
 
 func (c *closeNotifierReadCloser) Read(b []byte) (int, error) {
@@ -57,4 +63,14 @@ func (c *closeNotifierReadCloser) Close() error {
 	}
 
 	return nil
+}
+
+var _ io.ReadWriteCloser = (*closeNotifierReadWriteCloser)(nil)
+
+type closeNotifierReadWriteCloser struct {
+	*closeNotifierReadCloser
+}
+
+func (c *closeNotifierReadWriteCloser) Write(p []byte) (int, error) {
+	return c.body.(io.Writer).Write(p) //nolint:errcheck // the constructor guarantees the assertion
 }
