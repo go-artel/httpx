@@ -9,10 +9,12 @@ import (
 	"unsafe"
 )
 
-// DumpRequest the entire HTTP request, including the body, if specified.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// DumpRequest dumps req in its HTTP/1.x wire representation. Headers are always
+// dumped; maxBodySize controls only the body: 0 omits it, -1 dumps it in full,
+// a positive value truncates the dumped body to maxBodySize bytes, and any other
+// negative value behaves like 0. At most maxBodySize+1 bytes of the body are read
+// into memory (all of it for -1) and req.Body is replaced with a reader that
+// still yields the original data.
 func DumpRequest(req *http.Request, maxBodySize int) ([]byte, error) {
 	dump, err := httputil.DumpRequest(req, maxBodySize == -1)
 	if err != nil {
@@ -34,10 +36,12 @@ func DumpRequest(req *http.Request, maxBodySize int) ([]byte, error) {
 	return dump, nil
 }
 
-// DumpResponse the entire HTTP response, including the body, if specified.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// DumpResponse dumps resp in its HTTP/1.x wire representation. Headers are
+// always dumped; maxBodySize controls only the body: 0 omits it, -1 dumps it in
+// full, a positive value truncates the dumped body to maxBodySize bytes, and any
+// other negative value behaves like 0. At most maxBodySize+1 bytes of the body
+// are read into memory (all of it for -1) and resp.Body is replaced with a
+// reader that still yields the original data.
 func DumpResponse(resp *http.Response, maxBodySize int) ([]byte, error) {
 	dump, err := httputil.DumpResponse(resp, maxBodySize == -1)
 	if err != nil {
@@ -61,45 +65,69 @@ func DumpResponse(resp *http.Response, maxBodySize int) ([]byte, error) {
 	return dump, nil
 }
 
+// dumpBody reads at most maxBodySize+1 bytes of r (all of it for -1) and returns
+// a replacement body that still yields the original data alongside the dump
+// text. http.NoBody is passed through untouched so client requests stay
+// non-chunked; closing a partially buffered replacement closes r.
 func dumpBody(r io.ReadCloser, maxBodySize int) (io.ReadCloser, []byte, error) {
 	const truncatedMsg = "... truncated ..."
 
-	if maxBodySize == 0 {
+	if r == nil || r == http.NoBody || maxBodySize == 0 || maxBodySize < -1 {
 		return r, nil, nil
 	}
 
-	body, err := io.ReadAll(r)
+	if maxBodySize == -1 {
+		body, err := io.ReadAll(r)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading body: %w", err)
+		}
+
+		if err := r.Close(); err != nil {
+			return nil, nil, fmt.Errorf("closing body: %w", err)
+		}
+
+		if len(body) == 0 {
+			return http.NoBody, nil, nil
+		}
+
+		return io.NopCloser(bytes.NewReader(body)), bytes.Clone(body), nil
+	}
+
+	prefix, err := io.ReadAll(io.LimitReader(r, int64(maxBodySize)+1))
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading body: %w", err)
 	}
 
-	if err := r.Close(); err != nil {
-		return nil, nil, fmt.Errorf("closing body: %w", err)
+	// the entire body fit into the prefix
+	if len(prefix) <= maxBodySize {
+		if err := r.Close(); err != nil {
+			return nil, nil, fmt.Errorf("closing body: %w", err)
+		}
+
+		if len(prefix) == 0 {
+			return http.NoBody, nil, nil
+		}
+
+		return io.NopCloser(bytes.NewReader(prefix)), bytes.Clone(prefix), nil
 	}
 
-	if maxBodySize == -1 {
-		maxBodySize = len(body)
+	dump := make([]byte, 0, maxBodySize+len(truncatedMsg))
+	dump = append(dump, prefix[:maxBodySize]...)
+	dump = append(dump, truncatedMsg...)
+
+	restored := stitchedBody{
+		Reader: io.MultiReader(bytes.NewReader(prefix), r),
+		Closer: r,
 	}
 
-	if len(body) == 0 || maxBodySize <= 0 {
-		return io.NopCloser(bytes.NewReader(nil)), nil, nil
-	}
+	return restored, dump, nil
+}
 
-	// dump the response body with a truncated copy of the body
-	bodyBuf := bytes.NewBuffer(body)
-	if len(body) > maxBodySize {
-		bodyBuf.Truncate(maxBodySize)
-	}
-
-	dump := make([]byte, 0, bodyBuf.Len()+len(truncatedMsg))
-	dump = append(dump, bodyBuf.Bytes()...)
-
-	// append truncated message if the body was truncated
-	if len(body) > maxBodySize {
-		dump = append(dump, truncatedMsg...)
-	}
-
-	return io.NopCloser(bytes.NewReader(body)), dump, nil
+// stitchedBody replays the buffered prefix before the unread remainder of the
+// original body and delegates Close to it.
+type stitchedBody struct {
+	io.Reader
+	io.Closer
 }
 
 func s2b(s string) []byte {

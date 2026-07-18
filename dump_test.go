@@ -124,3 +124,97 @@ Content-Length: 0
 		})
 	}
 }
+
+func TestDumpRequestBoundedRead(t *testing.T) {
+	content := strings.Repeat("x", 1<<20)
+	body := &countingReadCloser{r: strings.NewReader(content)}
+
+	req, err := http.NewRequest(http.MethodPost, "http://localhost", nil) //nolint:gocritic // body is set below
+	require.NoError(t, err)
+	req.Body = body
+
+	dump, err := DumpRequest(req, 8)
+	require.NoError(t, err)
+
+	assert.True(t, strings.HasSuffix(string(dump), "xxxxxxxx... truncated ..."))
+	assert.LessOrEqual(t, body.read, 9, "dump must not read more than maxBodySize+1 bytes")
+
+	restored, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	assert.Equal(t, content, string(restored), "restored body must yield the entire original content")
+
+	require.NoError(t, req.Body.Close())
+	assert.True(t, body.closed, "closing the restored body must close the original one")
+}
+
+func TestDumpResponseBoundedRead(t *testing.T) {
+	content := strings.Repeat("x", 1<<20)
+	body := &countingReadCloser{r: strings.NewReader(content)}
+	resp := testHTTPResponse(body)
+
+	dump, err := DumpResponse(resp, 8)
+	require.NoError(t, err)
+
+	assert.True(t, strings.HasSuffix(string(dump), "xxxxxxxx... truncated ..."))
+	assert.LessOrEqual(t, body.read, 9, "dump must not read more than maxBodySize+1 bytes")
+
+	restored, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, content, string(restored), "restored body must yield the entire original content")
+
+	require.NoError(t, resp.Body.Close())
+	assert.True(t, body.closed, "closing the restored body must close the original one")
+}
+
+func TestDumpRequestPreservesNoBody(t *testing.T) {
+	req := testHTTPRequest(t, http.NoBody)
+
+	_, err := DumpRequest(req, 8)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.NoBody, req.Body, "http.NoBody must be preserved so client requests stay non-chunked")
+}
+
+func TestDumpRequestRestoresBody(t *testing.T) {
+	tests := []struct {
+		name        string
+		maxBodySize int
+	}{
+		{"limit smaller than body", 8},
+		{"limit equal to body", 16},
+		{"limit larger than body", 500},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := testHTTPRequest(t, strings.NewReader(`my super request`))
+
+			_, err := DumpRequest(req, tt.maxBodySize)
+			require.NoError(t, err)
+
+			body, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			assert.Equal(t, "my super request", string(body))
+		})
+	}
+}
+
+// countingReadCloser tracks how many bytes were read from it and whether it was closed.
+type countingReadCloser struct {
+	r      io.Reader
+	read   int
+	closed bool
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.read += n
+
+	return n, err
+}
+
+func (c *countingReadCloser) Close() error {
+	c.closed = true
+
+	return nil
+}

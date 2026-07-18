@@ -99,6 +99,47 @@ func TestResponseInfo(t *testing.T) {
 	})
 }
 
+func TestResponseInfoNegativeMaxBodySizeKeepsBody(t *testing.T) {
+	resp := &http.Response{
+		Body:          io.NopCloser(strings.NewReader("my super response")),
+		ContentLength: 17,
+	}
+
+	act, err := ExtractResponseInfo(resp, -99)
+	require.NoError(t, err)
+	assert.Empty(t, act.Body)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "my super response", string(body), "out-of-range maxBodySize must not consume the body")
+}
+
+func TestResponseInfoRestoresBodyAfterTruncatedDump(t *testing.T) {
+	resp := &http.Response{
+		Body:          io.NopCloser(strings.NewReader("my super response")),
+		ContentLength: 17,
+	}
+
+	act, err := ExtractResponseInfo(resp, 8)
+	require.NoError(t, err)
+	assert.Equal(t, "my super... truncated ...", string(act.Body))
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "my super response", string(body))
+}
+
+func TestResponseInfoNonCanonicalHeaderKeys(t *testing.T) {
+	resp := &http.Response{
+		Header: http.Header{"x-trace-id": {"abc"}},
+		Body:   http.NoBody,
+	}
+
+	act, err := ExtractResponseInfo(resp, 0)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-Trace-Id": "abc"}, act.Header)
+}
+
 func TestResponseInfo_MarshalJSON(t *testing.T) {
 	respInfo := ResponseInfo{
 		Proto:      "Proto",

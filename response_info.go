@@ -62,10 +62,12 @@ func (ri *ResponseInfo) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ExtractResponseInfo extracts ResponseInfo from a http.Response including headers and part of the body.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// ExtractResponseInfo extracts ResponseInfo from resp. Headers are always
+// included; maxBodySize controls only the body: 0 omits it, -1 captures it in
+// full, a positive value truncates the captured body to maxBodySize bytes, and
+// any other negative value behaves like 0. At most maxBodySize+1 bytes are read
+// from resp.Body (all of it for -1) and resp.Body is replaced with a reader that
+// still yields the original data.
 func ExtractResponseInfo(resp *http.Response, maxBodySize int) (ResponseInfo, error) {
 	var res ResponseInfo
 
@@ -80,11 +82,13 @@ func ExtractResponseInfo(resp *http.Response, maxBodySize int) (ResponseInfo, er
 	}
 
 	res.Header = make(map[string]string, len(resp.Header))
-
-	if resp.Header != nil {
-		for k := range resp.Header {
-			res.Header[textproto.CanonicalMIMEHeaderKey(k)] = resp.Header.Get(k)
+	for k, v := range resp.Header {
+		var first string
+		if len(v) > 0 {
+			first = v[0]
 		}
+
+		res.Header[textproto.CanonicalMIMEHeaderKey(k)] = first
 	}
 
 	res.Proto = resp.Proto

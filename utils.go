@@ -8,8 +8,9 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
-// ExtractRealIP returns the client's real public IP address extracted from
-// the request headers: CF-Connecting-IP, True-Client-IP, X-Real-IP, X-Forwarded-For.
+// ExtractRealIP returns the client IP address extracted from the request
+// headers: CF-Connecting-IP, True-Client-IP, X-Real-IP, X-Forwarded-For.
+// It returns an empty string when no header carries a valid IP.
 func ExtractRealIP(req *http.Request) string {
 	var ip string
 
@@ -29,7 +30,7 @@ func ExtractRealIP(req *http.Request) string {
 			i = len(xff)
 		}
 
-		ip = xff[:i]
+		ip = strings.TrimSpace(xff[:i])
 	}
 
 	if ip == "" || net.ParseIP(ip) == nil {

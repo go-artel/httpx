@@ -45,6 +45,12 @@ func TestExtractRealIP(t *testing.T) {
 		req.Header.Add("CF-Connecting-IP", "1.2.3.444")
 		assert.Empty(t, ExtractRealIP(req))
 	})
+
+	t.Run("X-Forwarded-For header with whitespace", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+		req.Header.Add("X-Forwarded-For", "1.2.3.4 , 2.3.4.5")
+		assert.Equal(t, "1.2.3.4", ExtractRealIP(req))
+	})
 }
 
 func TestIsUpgradeRequest(t *testing.T) {

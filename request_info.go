@@ -3,11 +3,9 @@ package httpx
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"strings"
 )
 
@@ -75,51 +73,47 @@ func (ri *RequestInfo) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ExtractRequestInfo extracts RequestInfo from a http.Request.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// ExtractRequestInfo extracts RequestInfo from req. Headers are always
+// included; maxBodySize controls only the body: 0 omits it, -1 captures it in
+// full, a positive value truncates the captured body to maxBodySize bytes, and
+// any other negative value behaves like 0. The body is taken from req.GetBody
+// when available, leaving req.Body untouched; otherwise at most maxBodySize+1
+// bytes are read from req.Body (all of it for -1) and req.Body is replaced with
+// a reader that still yields the original data.
 func ExtractRequestInfo(req *http.Request, maxBodySize int) (RequestInfo, error) {
 	var res RequestInfo
 
-	getRequestBody := func(req *http.Request) (io.ReadCloser, error) {
-		if req.GetBody != nil {
-			return req.GetBody()
-		}
-
-		return req.Body, nil
-	}
-
-	requestBody, err := getRequestBody(req)
+	bodyDump, err := requestBodyDump(req, maxBodySize)
 	if err != nil {
-		return RequestInfo{}, fmt.Errorf("failed to get request body: %w", err)
+		return RequestInfo{}, err
 	}
 
-	if requestBody != nil {
-		body, bodyDump, dumpErr := dumpBody(requestBody, maxBodySize)
-		if dumpErr != nil {
-			return RequestInfo{}, fmt.Errorf("failed to dump body: %w", dumpErr)
-		}
-
-		req.Body = body
-		res.Body = bodyDump
-	}
+	res.Body = bodyDump
 
 	res.Header = make(map[string]string, len(req.Header))
-
-	if req.Header != nil {
-		for k := range req.Header {
-			res.Header[textproto.CanonicalMIMEHeaderKey(k)] = req.Header.Get(k)
+	for k, v := range req.Header {
+		var first string
+		if len(v) > 0 {
+			first = v[0]
 		}
+
+		res.Header[textproto.CanonicalMIMEHeaderKey(k)] = first
 	}
 
 	if req.URL != nil {
 		res.URL = req.URL.String()
-		res.Query = make(map[string]string, len(req.URL.Query()))
 		res.Path = req.URL.Path
 
-		for k := range req.URL.Query() {
-			res.Query[k] = req.URL.Query().Get(k)
+		query := req.URL.Query()
+		res.Query = make(map[string]string, len(query))
+
+		for k, v := range query {
+			var first string
+			if len(v) > 0 {
+				first = v[0]
+			}
+
+			res.Query[k] = first
 		}
 	}
 
@@ -128,15 +122,51 @@ func ExtractRequestInfo(req *http.Request, maxBodySize int) (RequestInfo, error)
 	res.Proto = req.Proto
 	res.Method = req.Method
 
-	if unescURL, err := url.QueryUnescape(res.URL); err == nil {
-		res.URL = unescURL
-	}
-
-	if unescURL, err := url.QueryUnescape(res.Path); err == nil {
-		res.Path = unescURL
-	}
-
 	return res, nil
+}
+
+// requestBodyDump dumps the request body from req.GetBody when available —
+// leaving req.Body untouched — and from req.Body otherwise, replacing it with a
+// reader that still yields the original data.
+func requestBodyDump(req *http.Request, maxBodySize int) ([]byte, error) {
+	if maxBodySize == 0 || maxBodySize < -1 {
+		return nil, nil
+	}
+
+	if req.GetBody == nil {
+		if req.Body == nil {
+			return nil, nil
+		}
+
+		restored, dump, err := dumpBody(req.Body, maxBodySize)
+		if err != nil {
+			return nil, fmt.Errorf("failed to dump body: %w", err)
+		}
+
+		req.Body = restored
+
+		return dump, nil
+	}
+
+	bodyCopy, err := req.GetBody()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get request body: %w", err)
+	}
+
+	if bodyCopy == nil {
+		return nil, nil
+	}
+
+	restored, dump, err := dumpBody(bodyCopy, maxBodySize)
+	if err != nil {
+		return nil, fmt.Errorf("failed to dump body: %w", err)
+	}
+
+	if err := restored.Close(); err != nil {
+		return nil, fmt.Errorf("closing body copy: %w", err)
+	}
+
+	return dump, nil
 }
 
 // bodyAttr renders a dumped body as a slog attribute: raw JSON when the content type is

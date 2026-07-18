@@ -107,6 +107,73 @@ func TestRequestInfo(t *testing.T) {
 	})
 }
 
+func TestRequestInfoNegativeMaxBodySizeKeepsBody(t *testing.T) {
+	req, err := http.NewRequest(http.MethodPost, "http://localhost", strings.NewReader(`my super request`))
+	require.NoError(t, err)
+
+	act, err := ExtractRequestInfo(req, -99)
+	require.NoError(t, err)
+	assert.Empty(t, act.Body)
+
+	body, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "my super request", string(body), "out-of-range maxBodySize must not consume the body")
+}
+
+func TestRequestInfoGetBodyLeavesRequestBody(t *testing.T) {
+	req, err := http.NewRequest(http.MethodPost, "http://localhost", strings.NewReader(`original body`))
+	require.NoError(t, err)
+
+	bodyCopy := &countingReadCloser{r: strings.NewReader(`request body from GetBody`)}
+	req.GetBody = func() (io.ReadCloser, error) {
+		return bodyCopy, nil
+	}
+
+	act, err := ExtractRequestInfo(req, -1)
+	require.NoError(t, err)
+	assert.Equal(t, "request body from GetBody", string(act.Body))
+	assert.True(t, bodyCopy.closed, "the GetBody copy must be closed")
+
+	body, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "original body", string(body), "req.Body must stay untouched when GetBody is available")
+}
+
+func TestRequestInfoRestoresBodyAfterTruncatedDump(t *testing.T) {
+	req, err := http.NewRequest(http.MethodPost, "http://localhost", strings.NewReader(`my super request`))
+	require.NoError(t, err)
+
+	act, err := ExtractRequestInfo(req, 8)
+	require.NoError(t, err)
+	assert.Equal(t, "my super... truncated ...", string(act.Body))
+
+	body, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "my super request", string(body))
+}
+
+func TestRequestInfoKeepsEncodedURL(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "http://localhost/foo+bar/a%20b?q=a%26b&plus=1%2B2", http.NoBody)
+	require.NoError(t, err)
+
+	act, err := ExtractRequestInfo(req, 0)
+	require.NoError(t, err)
+
+	assert.Equal(t, "http://localhost/foo+bar/a%20b?q=a%26b&plus=1%2B2", act.URL)
+	assert.Equal(t, "/foo+bar/a b", act.Path)
+	assert.Equal(t, map[string]string{"q": "a&b", "plus": "1+2"}, act.Query)
+}
+
+func TestRequestInfoNonCanonicalHeaderKeys(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+	require.NoError(t, err)
+	req.Header = http.Header{"x-request-id": {"abc"}}
+
+	act, err := ExtractRequestInfo(req, 0)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-Request-Id": "abc"}, act.Header)
+}
+
 func TestRequestInfo_MarshalJSON(t *testing.T) {
 	reqInfo := RequestInfo{
 		RemoteAddr: "RemoteAddr",
