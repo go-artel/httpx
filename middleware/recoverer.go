@@ -5,13 +5,18 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+
+	"github.com/go-artel/httpx"
 )
 
 // Recoverer is a middleware handler that recovers from panics in the application.
-// It logs the panic and writes Internal Server Error header if possible.
+// It logs the panic and responds with Internal Server Error unless the response
+// header has already been written or the request is a protocol upgrade.
 func Recoverer(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
+			ww := httpx.NewWrapResponseWriter(w, r.ProtoMajor)
+
 			defer func() {
 				if rvr := recover(); rvr != nil {
 					ctx := r.Context()
@@ -40,10 +45,13 @@ func Recoverer(log *slog.Logger) func(http.Handler) http.Handler {
 						slog.Any("recover", rvr),
 						slog.String("stack", string(debug.Stack())),
 					)
-					w.WriteHeader(http.StatusInternalServerError)
+
+					if !ww.Written() && !httpx.IsUpgradeRequest(r) {
+						ww.WriteHeader(http.StatusInternalServerError)
+					}
 				}
 			}()
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(ww, r)
 		}
 
 		return http.HandlerFunc(fn)

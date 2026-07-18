@@ -214,3 +214,15 @@ func traceFields(ctx context.Context) []slog.Attr {
 		slog.String("span_id", sc.SpanID().String()),
 	}
 }
+
+func TestTracerWithNilPropagators(t *testing.T) {
+	handler := Tracer(WithPropagators(nil))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/", http.NoBody)
+	rec := httptest.NewRecorder()
+
+	require.NotPanics(t, func() { handler.ServeHTTP(rec, req) })
+	assert.Equal(t, http.StatusOK, rec.Code)
+}

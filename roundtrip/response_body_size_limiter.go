@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 
 	"github.com/go-artel/httpx"
@@ -43,7 +44,12 @@ func ResponseBodySizeLimiter(limit int) func(http.RoundTripper) http.RoundTrippe
 					ErrResponseBodyTooLarge, resp.ContentLength, limit)
 			}
 
-			limitedReader := io.LimitReader(resp.Body, int64(limit+1))
+			readLimit := int64(limit) + 1
+			if readLimit < 0 { // limit+1 overflowed
+				readLimit = math.MaxInt64
+			}
+
+			limitedReader := io.LimitReader(resp.Body, readLimit)
 			bodyBytes, readErr := io.ReadAll(limitedReader)
 			if readErr != nil {
 				readErr = fmt.Errorf("failed to read response body: %w", readErr)

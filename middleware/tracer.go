@@ -24,13 +24,13 @@ type tracerConfig struct {
 // TracerOption configures the Tracer middleware.
 type TracerOption func(*tracerConfig)
 
-// WithPropagators configures specific propagators. If this
-// option isn't specified, then the global TextMapPropagator is used.
-// nil means that no propagators are used, and the span context.
-// Default is otel.GetTextMapPropagator().
+// WithPropagators configures specific propagators. If this option isn't
+// specified or ps is nil, the global otel.GetTextMapPropagator() is used.
 func WithPropagators(ps propagation.TextMapPropagator) TracerOption {
 	return func(c *tracerConfig) {
-		c.propagators = ps
+		if ps != nil {
+			c.propagators = ps
+		}
 	}
 }
 

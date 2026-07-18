@@ -49,6 +49,36 @@ func TestRecoverer(t *testing.T) {
 		assert.Equal(t, "blah blah", string(b))
 	})
 
+	t.Run("does not write 500 over an already written response", func(t *testing.T) {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			panic("late panic")
+		})
+
+		log, _ := logtest.New()
+		counter := &headerCallCounter{ResponseWriter: httptest.NewRecorder()}
+		Recoverer(log)(handler).ServeHTTP(counter, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+
+		assert.Equal(t, []int{http.StatusOK}, counter.calls)
+	})
+
+	t.Run("does not write 500 on upgrade requests", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+
+		handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			panic("ws panic")
+		})
+
+		log, rec := logtest.New()
+		counter := &headerCallCounter{ResponseWriter: httptest.NewRecorder()}
+		Recoverer(log)(handler).ServeHTTP(counter, req)
+
+		assert.Empty(t, counter.calls, "no status must be written for an upgraded connection")
+		require.Equal(t, 1, rec.Len())
+	})
+
 	t.Run("checks log of aborted request", func(t *testing.T) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			panic(http.ErrAbortHandler)

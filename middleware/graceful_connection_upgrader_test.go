@@ -13,6 +13,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGracefulConnectionUpgraderDoneNotLost(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{}) // unbuffered: the signal must not depend on a parked receiver
+
+	GracefulConnectionUpgrader(ctx, done)
+	cancel()
+
+	// give the shutdown goroutine time to fire before anyone listens
+	time.Sleep(50 * time.Millisecond)
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown signal was lost: done never delivered")
+	}
+}
+
+func TestGracefulConnectionUpgraderNilDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+
+	GracefulConnectionUpgrader(ctx, nil)
+	cancel()
+
+	// the shutdown goroutine must tolerate a nil done channel; a panic there
+	// would crash the whole test binary
+	time.Sleep(50 * time.Millisecond)
+}
+
 func TestGracefulConnectionUpgrade(t *testing.T) {
 	t.Run("non upgrade request", func(t *testing.T) {
 		parentCtx := t.Context()

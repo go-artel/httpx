@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,29 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSizeLimitMaxInt64(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err, "body read failed")
+		_, err = w.Write(body)
+		assert.NoError(t, err, "body write failed")
+	})
+
+	ts := httptest.NewServer(BodySizeLimiter(math.MaxInt64, slog.New(slog.DiscardHandler))(handler))
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL, "text/plain", strings.NewReader("payload"))
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "payload", string(body), "MaxInt64 limit must not swallow the body")
+}
 
 func TestSizeLimit(t *testing.T) {
 	tbl := []struct {

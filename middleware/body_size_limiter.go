@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 
 	"github.com/go-artel/slogx"
 )
 
-// BodySizeLimiter middleware checks if body size is above the limit and returns StatusRequestEntityTooLarge (413).
+// BodySizeLimiter middleware rejects requests whose body exceeds limit bytes
+// with StatusRequestEntityTooLarge (413). The body is buffered in memory (up to
+// limit+1 bytes) to verify its actual size; body read failures are reported as
+// StatusServiceUnavailable (503).
 func BodySizeLimiter(limit int64, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
@@ -21,8 +25,13 @@ func BodySizeLimiter(limit int64, log *slog.Logger) func(http.Handler) http.Hand
 				return
 			}
 
+			readLimit := limit + 1
+			if readLimit < 0 { // limit+1 overflowed
+				readLimit = math.MaxInt64
+			}
+
 			// check limit of the actual body
-			content, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+			content, err := io.ReadAll(io.LimitReader(r.Body, readLimit))
 			if err != nil {
 				log.LogAttrs(ctx, slog.LevelWarn,
 					"Failed to read request body", slogx.Error(err))

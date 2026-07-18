@@ -3,6 +3,7 @@ package roundtrip
 import (
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +11,26 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRespBodySizeLimiterMaxInt(t *testing.T) {
+	rt := Func(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			Body:          io.NopCloser(strings.NewReader("payload")),
+			ContentLength: -1,
+		}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+
+	resp, err := ResponseBodySizeLimiter(math.MaxInt)(rt).RoundTrip(req)
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "payload", string(body), "MaxInt limit must not swallow the body")
+}
 
 func TestRespBodySizeLimiter(t *testing.T) {
 	t.Run("no limit applied when limit is 0", func(t *testing.T) {

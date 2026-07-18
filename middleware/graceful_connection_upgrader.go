@@ -8,9 +8,13 @@ import (
 	"github.com/go-artel/httpx"
 )
 
-// GracefulConnectionUpgrader is a middleware that implements a graceful upgrade for an HTTP handler for upgraded
-// connections. When this context is cancelled, the middleware waits for all in-progress requests to finish before
-// returning
+// GracefulConnectionUpgrader is a middleware that implements a graceful
+// shutdown for upgraded (e.g. WebSocket) connections. When parentCtx is
+// cancelled, new upgrade requests are rejected with 503 and the contexts of
+// in-flight upgraded connections are cancelled; once all of them finish, done
+// is closed. Pass a nil done when the signal is not needed. The constructor
+// returns immediately — receive from done after shutting the server down to
+// know when all upgraded connections have drained.
 func GracefulConnectionUpgrader(parentCtx context.Context, done chan<- struct{}) func(http.Handler) http.Handler {
 	wg := &sync.WaitGroup{}
 	mu := &sync.RWMutex{}
@@ -25,9 +29,10 @@ func GracefulConnectionUpgrader(parentCtx context.Context, done chan<- struct{})
 		// Wait for all existing requests to complete
 		wg.Wait()
 
-		select {
-		case done <- struct{}{}:
-		default:
+		// closing broadcasts the signal, so it cannot be lost even when the
+		// receiver is not parked on the channel yet
+		if done != nil {
+			close(done)
 		}
 	})
 
