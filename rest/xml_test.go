@@ -85,21 +85,21 @@ func TestBindXML(t *testing.T) {
 	}
 
 	t.Run("ok", func(t *testing.T) {
-		reqObj := struct {
+		type payload struct {
 			XMLName struct{} `xml:"xml"`
 			Key1    int      `xml:"key1"`
 			Key2    string   `xml:"key2"`
-		}{
-			Key1: 1,
-			Key2: "test",
 		}
 
-		validate := func(ctx context.Context, obj any) error {
-			assert.Equal(t, &reqObj, obj)
+		var got payload
+
+		validate := func(_ context.Context, obj any) error {
+			assert.Same(t, &got, obj)
 			return nil
 		}
-		req, _ := http.NewRequest(http.MethodPost, "/", buf(reqObj))
-		assert.NoError(t, BindXML(req, &reqObj, validate))
+		req, _ := http.NewRequest(http.MethodPost, "/", buf(payload{Key1: 1, Key2: "test"}))
+		require.NoError(t, BindXML(req, &got, validate))
+		assert.Equal(t, payload{Key1: 1, Key2: "test"}, got, "the body must actually be decoded")
 	})
 
 	t.Run("validate error", func(t *testing.T) {

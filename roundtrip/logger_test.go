@@ -426,3 +426,29 @@ func TestResponseLogger(t *testing.T) {
 		assert.Equal(t, "partial body", act["body"])
 	})
 }
+
+func TestResponseLoggerSkipsUpgradeResponseBody(t *testing.T) {
+	log, rec := logtest.New()
+
+	body := &trackedBody{r: strings.NewReader("hijacked stream")}
+	next := Func(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusSwitchingProtocols,
+			Body:       body,
+			Header:     http.Header{"Upgrade": []string{"websocket"}, "Connection": []string{"Upgrade"}},
+		}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+
+	resp, err := ResponseLogger(-1, log)(next).RoundTrip(req)
+	require.NoError(t, err)
+
+	assert.Same(t, body, resp.Body, "the upgraded stream must not be consumed or replaced")
+	assert.False(t, body.closed, "the upgraded stream must not be closed")
+	require.Equal(t, 1, rec.Len())
+	assert.Equal(t, "Received HTTP response", rec.All()[0].Message)
+}

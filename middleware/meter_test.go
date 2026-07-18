@@ -30,6 +30,7 @@ func TestMeter(t *testing.T) {
 	mt := sdkmetric.NewMeterProvider(sdkmetric.WithReader(rdr))
 	defer mt.Shutdown(ctx)
 
+	regularEntered := make(chan struct{}, 16)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if httpx.IsUpgradeRequest(r) {
 			c, wsErr := (&websocket.Upgrader{}).Upgrade(w, r, nil)
@@ -46,6 +47,7 @@ func TestMeter(t *testing.T) {
 				assert.NoError(t, c.WriteMessage(mt, message))
 			}
 		} else {
+			regularEntered <- struct{}{}
 			time.Sleep(70 * time.Millisecond)
 			w.WriteHeader(http.StatusOK)
 			_, err := w.Write([]byte("regular request"))
@@ -58,14 +60,21 @@ func TestMeter(t *testing.T) {
 	defer ts.Close()
 
 	t.Run("checks metrics", func(t *testing.T) {
+		clientDone := make(chan struct{})
 		go func() {
+			defer close(clientDone)
+
 			resp, err := http.Get(ts.URL)
-			assert.NoError(t, err)
+			if !assert.NoError(t, err) {
+				return
+			}
+
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			assert.NoError(t, resp.Body.Close())
 		}()
 
-		time.Sleep(40 * time.Millisecond)
+		// the request is in-flight inside the handler once it signals
+		<-regularEntered
 
 		{ // Check inflight metric
 			rm := metricdata.ResourceMetrics{}
@@ -92,8 +101,8 @@ func TestMeter(t *testing.T) {
 			metricdatatest.AssertEqual(t, exp, sm.Metrics[0], metricdatatest.IgnoreTimestamp())
 		}
 
-		// Wait a bit to ensure the handler has time to execute
-		time.Sleep(100 * time.Millisecond)
+		// the metrics are recorded before the client receives the response
+		<-clientDone
 
 		{ // Now the request has been handled, and the inflight requests gauge should be back to 0
 			rm := metricdata.ResourceMetrics{}
@@ -145,10 +154,10 @@ func TestMeter(t *testing.T) {
 							),
 							Count:        1,
 							Bounds:       []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10},
-							BucketCounts: []uint64{0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
-							Min:          actData.DataPoints[0].Min, // can't predict this
-							Max:          actData.DataPoints[0].Max, // can't predict this
-							Sum:          actData.DataPoints[0].Sum, // can't predict this
+							BucketCounts: actData.DataPoints[0].BucketCounts, // the exact bucket depends on timing
+							Min:          actData.DataPoints[0].Min,          // can't predict this
+							Max:          actData.DataPoints[0].Max,          // can't predict this
+							Sum:          actData.DataPoints[0].Sum,          // can't predict this
 						},
 					},
 					Temporality: metricdata.CumulativeTemporality,

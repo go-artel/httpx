@@ -241,3 +241,34 @@ func nested(obj map[string]any, path string) any {
 
 	return obj
 }
+
+func TestResponseDumperSkipsUpgradeResponseBody(t *testing.T) {
+	log, rec := logtest.New()
+
+	body := &trackedBody{r: strings.NewReader("hijacked stream")}
+	next := Func(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusSwitchingProtocols,
+			ProtoMajor: 1,
+			ProtoMinor: 1,
+			Body:       body,
+			Header:     http.Header{"Upgrade": []string{"websocket"}, "Connection": []string{"Upgrade"}},
+		}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+
+	resp, err := ResponseDumper(-1, log)(next).RoundTrip(req)
+	require.NoError(t, err)
+
+	assert.Same(t, body, resp.Body, "the upgraded stream must not be consumed or replaced")
+	assert.False(t, body.closed, "the upgraded stream must not be closed")
+	require.Equal(t, 1, rec.Len())
+
+	entry := rec.All()[0]
+	assert.Equal(t, "Received HTTP response", entry.Message)
+	assert.NotContains(t, entry.Attrs["response_dump"], "hijacked stream")
+}

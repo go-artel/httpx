@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -51,55 +50,61 @@ func TestThrottler(t *testing.T) {
 	})
 
 	t.Run("rejects requests over limit", func(t *testing.T) {
-		limit := 2
-		throttler := Throttler(limit)
-		testHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			n := rand.Intn(5) + 1
-			time.Sleep(time.Duration(n) * time.Millisecond)
+		const limit = 2
+
+		entered := make(chan struct{}, limit+1)
+		release := make(chan struct{})
+
+		var once sync.Once
+
+		releaseAll := func() { once.Do(func() { close(release) }) }
+		t.Cleanup(releaseAll)
+
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			entered <- struct{}{}
+			<-release
 			w.WriteHeader(http.StatusOK)
 		})
 
-		wrappedHandler := throttler(testHandler)
+		throttled := Throttler(limit)(handler)
 
-		server := httptest.NewServer(wrappedHandler)
-		defer server.Close()
+		wg := &sync.WaitGroup{}
+		codes := make(chan int, limit)
 
-		totalRequests := 10
-
-		wg := sync.WaitGroup{}
-		wg.Add(totalRequests)
-
-		statusCodes := make(chan int, totalRequests)
-
-		for range totalRequests {
-			go func() {
-				defer wg.Done()
-				resp, err := http.Get(server.URL)
-				assert.NoError(t, err)
-
-				defer func() { _ = resp.Body.Close() }()
-
-				statusCodes <- resp.StatusCode
-			}()
+		for range limit {
+			wg.Go(func() {
+				rec := httptest.NewRecorder()
+				throttled.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+				codes <- rec.Code
+			})
 		}
 
+		// wait until every in-flight request holds a semaphore slot
+		for range limit {
+			<-entered
+		}
+
+		// the limit+1-th request must be shed with 503
+		shedCode := make(chan int, 1)
+		go func() {
+			rec := httptest.NewRecorder()
+			throttled.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+			shedCode <- rec.Code
+		}()
+
+		select {
+		case code := <-shedCode:
+			assert.Equal(t, http.StatusServiceUnavailable, code)
+		case <-time.After(2 * time.Second):
+			t.Error("request over the limit was not shed")
+		}
+
+		releaseAll()
 		wg.Wait()
-		close(statusCodes)
+		close(codes)
 
-		var successCount, errorCount int
-
-		for statusCode := range statusCodes {
-			if statusCode == http.StatusOK {
-				successCount++
-				continue
-			}
-
-			if statusCode == http.StatusServiceUnavailable {
-				errorCount++
-			}
+		for code := range codes {
+			assert.Equal(t, http.StatusOK, code, "in-flight requests must complete successfully")
 		}
-
-		assert.GreaterOrEqual(t, successCount, limit, "Expected successful requests to match limit")
-		assert.LessOrEqual(t, errorCount, totalRequests-limit, "Expected failed requests to be the total minus the limit")
 	})
 }

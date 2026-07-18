@@ -3,7 +3,6 @@ package middleware
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/go-artel/httpx"
@@ -18,9 +17,11 @@ func AccessLogger(log *slog.Logger) func(http.Handler) http.Handler {
 
 			next.ServeHTTP(ww, r)
 
-			reqURL := r.URL.String()
-			if unescURL, err := url.QueryUnescape(reqURL); err == nil {
-				reqURL = unescURL
+			// the raw request URI is logged verbatim: unescaping would corrupt
+			// '+', %26 and %2F sequences and make distinct URLs ambiguous
+			reqURL := r.RequestURI
+			if reqURL == "" {
+				reqURL = r.URL.String()
 			}
 
 			ctx := r.Context()

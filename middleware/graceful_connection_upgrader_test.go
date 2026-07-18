@@ -41,6 +41,48 @@ func TestGracefulConnectionUpgraderNilDone(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 }
 
+func TestGracefulConnectionUpgraderCancelsInflightUpgrades(t *testing.T) {
+	parentCtx, cancelParent := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	middleware := GracefulConnectionUpgrader(parentCtx, done)
+
+	entered := make(chan struct{})
+	handlerCtxDone := make(chan struct{})
+
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-r.Context().Done()
+		close(handlerCtxDone)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+
+	finished := make(chan struct{})
+	go func() {
+		middleware(handler).ServeHTTP(httptest.NewRecorder(), req)
+		close(finished)
+	}()
+
+	<-entered
+	cancelParent()
+
+	select {
+	case <-handlerCtxDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight upgraded connection was not cancelled on shutdown")
+	}
+
+	<-finished
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("done was not signalled after all connections finished")
+	}
+}
+
 func TestGracefulConnectionUpgrade(t *testing.T) {
 	t.Run("non upgrade request", func(t *testing.T) {
 		parentCtx := t.Context()

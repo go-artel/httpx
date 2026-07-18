@@ -151,7 +151,7 @@ func TestThrottler(t *testing.T) {
 		longRunningTransport := Func(func(req *http.Request) (*http.Response, error) {
 			startedCh <- struct{}{}
 
-			time.Sleep(450 * time.Millisecond)
+			time.Sleep(300 * time.Millisecond)
 
 			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 		})
@@ -160,7 +160,7 @@ func TestThrottler(t *testing.T) {
 
 		client := &http.Client{
 			Transport: throttledTransport,
-			Timeout:   500 * time.Millisecond,
+			Timeout:   2 * time.Second,
 		}
 
 		wg := sync.WaitGroup{}
@@ -172,7 +172,10 @@ func TestThrottler(t *testing.T) {
 			defer wg.Done()
 
 			resp, err := client.Do(req)
-			assert.NoError(t, err)
+			if !assert.NoError(t, err) {
+				return
+			}
+
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 		}()
 

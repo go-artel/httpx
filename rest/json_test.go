@@ -93,7 +93,17 @@ func TestRenderJSONWithHTML(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, j1, j2)
+	assert.Contains(t, string(body), `<div> blah </div>`, "SetEscapeHTML(false) must keep raw HTML in the wire form")
+	assert.NotContains(t, string(body), `\u003c`)
 	assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
+}
+
+func TestRenderJSONEscapesHTML(t *testing.T) {
+	rec := httptest.NewRecorder()
+	RenderJSON(rec, JSON{"html": `<div>`})
+
+	assert.Contains(t, rec.Body.String(), `\u003cdiv`, "RenderJSON must escape HTML by default")
+	assert.NotContains(t, rec.Body.String(), `<div>`)
 }
 
 func TestBindJSON(t *testing.T) {
@@ -103,18 +113,19 @@ func TestBindJSON(t *testing.T) {
 	}
 
 	t.Run("ok", func(t *testing.T) {
-		reqObj := struct {
+		type payload struct {
 			Name string `json:"name"`
-		}{
-			Name: "test",
 		}
 
-		validate := func(ctx context.Context, obj any) error {
-			assert.Equal(t, &reqObj, obj)
+		var got payload
+
+		validate := func(_ context.Context, obj any) error {
+			assert.Same(t, &got, obj)
 			return nil
 		}
-		req, _ := http.NewRequest(http.MethodPost, "/", buf(reqObj))
-		assert.NoError(t, BindJSON(req, &reqObj, validate))
+		req, _ := http.NewRequest(http.MethodPost, "/", buf(payload{Name: "test"}))
+		require.NoError(t, BindJSON(req, &got, validate))
+		assert.Equal(t, payload{Name: "test"}, got, "the body must actually be decoded")
 	})
 
 	t.Run("validate error", func(t *testing.T) {
