@@ -72,9 +72,12 @@ func newHTTP1WrapResponseWriter(w http.ResponseWriter, bw basicWriter, fl bool) 
 // It can't catch a hijack writer, because it is not possible to wrap it.
 type WrapResponseWriter interface {
 	http.ResponseWriter
-	// Status returns the HTTP status of the request, or 0 if one has not
-	// yet been sent.
+	// Status returns the HTTP status of the response. It defaults to
+	// http.StatusOK when the handler has not set one explicitly; use Written
+	// to check whether the response header has actually been sent.
 	Status() int
+	// Written reports whether the response header has been written.
+	Written() bool
 	// BytesWritten returns the total number of bytes sent to the client.
 	BytesWritten() int
 	// Tee causes the response body to be written to the given io.Writer in
@@ -138,6 +141,10 @@ func (b *basicWriter) maybeWriteHeader() {
 
 func (b *basicWriter) Status() int {
 	return b.code
+}
+
+func (b *basicWriter) Written() bool {
+	return b.wroteHeader
 }
 
 func (b *basicWriter) BytesWritten() int {
@@ -223,10 +230,9 @@ func (f *httpFancyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (f *httpFancyWriter) ReadFrom(r io.Reader) (int64, error) {
 	if f.tee != nil {
-		n, err := io.Copy(&f.basicWriter, r)
-		f.bytes += int(n)
-
-		return n, err
+		// io.Copy goes through basicWriter.Write, which already accounts
+		// bytes and errors
+		return io.Copy(&f.basicWriter, r)
 	}
 
 	rf := f.ResponseWriter.(io.ReaderFrom) //nolint:errcheck // must be ok
@@ -234,8 +240,11 @@ func (f *httpFancyWriter) ReadFrom(r io.Reader) (int64, error) {
 	f.maybeWriteHeader()
 
 	n, err := rf.ReadFrom(r)
-
 	f.bytes += int(n)
+
+	if err != nil && f.err == nil {
+		f.err = err
+	}
 
 	return n, err
 }
