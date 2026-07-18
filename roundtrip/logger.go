@@ -11,9 +11,11 @@ import (
 )
 
 // Logger function wraps an existing http.RoundTripper and logs in structured format the request and the response.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the log: 0 omits the body
+// (headers are still logged), -1 logs it in full, a positive value truncates
+// the logged body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func Logger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		return Wrap(next, RequestLogger(maxBodySize, log), ResponseLogger(maxBodySize, log))
@@ -21,9 +23,11 @@ func Logger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) http.Roun
 }
 
 // RequestLogger logs in structured format a http.Request including query parameters, headers, and body.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the log: 0 omits the body
+// (headers are still logged), -1 logs it in full, a positive value truncates
+// the logged body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func RequestLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		fn := func(req *http.Request) (*http.Response, error) {
@@ -53,9 +57,11 @@ func RequestLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) ht
 }
 
 // ResponseLogger logs in structured format the response including headers, status code and body.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the log: 0 omits the body
+// (headers are still logged), -1 logs it in full, a positive value truncates
+// the logged body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) http.RoundTripper {
 	effectiveMaxSize := func(req *http.Request) int {
 		if httpx.IsUpgradeRequest(req) {

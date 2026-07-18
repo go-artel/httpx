@@ -12,9 +12,11 @@ import (
 )
 
 // Logger is a middleware handler that logs in structured format the request and the response.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the log: 0 omits the body
+// (headers are still logged), -1 logs it in full, a positive value truncates
+// the logged body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func Logger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return Wrap(next, RequestLogger(maxBodySize, log), ResponseLogger(maxBodySize, log))
@@ -23,9 +25,11 @@ func Logger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler {
 
 // RequestLogger is a middleware handler that log in structured format a http.Request
 // including query parameters, headers, body.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the log: 0 omits the body
+// (headers are still logged), -1 logs it in full, a positive value truncates
+// the logged body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func RequestLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler { //nolint:lll // can't avoid
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
@@ -58,9 +62,11 @@ func RequestLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Ha
 
 // ResponseLogger is a middleware handler that logs in structured format a http.Response
 // including headers, status code, and body.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the log: 0 omits the body
+// (headers are still logged), -1 logs it in full, a positive value truncates
+// the logged body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler { //nolint:lll // can't avoid
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {

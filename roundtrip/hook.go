@@ -10,7 +10,9 @@ type Hook struct {
 	After  func(*http.Response, error)
 }
 
-// RoundTrip implements the http.RoundTripper interface by invoking the Before and After hooks.
+// RoundTrip returns a middleware around next whose roundtripper invokes the
+// Before hook before each request and the After hook after it. Note that Hook
+// itself is not an http.RoundTripper — RoundTrip builds one.
 func (h *Hook) RoundTrip(next http.RoundTripper) http.RoundTripper {
 	fn := func(req *http.Request) (*http.Response, error) {
 		if h.Before != nil {

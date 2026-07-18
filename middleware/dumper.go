@@ -12,9 +12,11 @@ import (
 )
 
 // Dumper is a middleware handler that dump the request and response to logger.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the dump: 0 omits the body
+// (headers are still dumped), -1 dumps it in full, a positive value truncates
+// the dumped body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func Dumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return Wrap(next, RequestDumper(maxBodySize, log), ResponseDumper(maxBodySize, log))
@@ -22,9 +24,11 @@ func Dumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler {
 }
 
 // RequestDumper is a middleware handler that logs dump of the entire HTTP request, including the body, if specified.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the dump: 0 omits the body
+// (headers are still dumped), -1 dumps it in full, a positive value truncates
+// the dumped body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func RequestDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
@@ -56,9 +60,11 @@ func RequestDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.Ha
 }
 
 // ResponseDumper is a middleware handler that logs dump of the entire HTTP response, including the body, if specified.
-// maxBodySize is the maximum size of the body to dump. If maxBodySize is 0, no dump is performed.
-// If maxBodySize is -1, the entire body is dumped. If maxBodySize is greater than 0, the body is truncated
-// to maxBodySize bytes before being dumped.
+// maxBodySize controls only the body part of the dump: 0 omits the body
+// (headers are still dumped), -1 dumps it in full, a positive value truncates
+// the dumped body to maxBodySize bytes, and any other negative value behaves
+// like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
+// it for -1) and the body is restored for the actual exchange.
 func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler { //nolint:lll // can't avoid
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
