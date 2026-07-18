@@ -56,11 +56,7 @@ func setReusableBodyGetter(req *http.Request) bool {
 		return true
 	}
 
-	if setReaderFieldBodyGetter(req) {
-		return true
-	}
-
-	return setSeekableBodyGetter(req)
+	return setReaderFieldBodyGetter(req)
 }
 
 func setReaderFieldBodyGetter(req *http.Request) bool {
@@ -95,23 +91,6 @@ func setReaderFieldBodyGetter(req *http.Request) bool {
 		}
 	default:
 		return false
-	}
-
-	return true
-}
-
-func setSeekableBodyGetter(req *http.Request) bool {
-	seeker, ok := req.Body.(io.ReadSeekCloser)
-	if !ok {
-		return false
-	}
-
-	req.GetBody = func() (io.ReadCloser, error) {
-		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
-			return nil, err
-		}
-
-		return seeker, nil
 	}
 
 	return true

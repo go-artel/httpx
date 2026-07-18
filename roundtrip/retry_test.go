@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -183,6 +184,193 @@ func TestRetryWithReadBody(t *testing.T) {
 			assert.Empty(t, reqField["body"].(string))
 		}
 	})
+}
+
+func TestRetryEventuallySucceeds(t *testing.T) {
+	var (
+		bodies    []*trackedBody
+		gotBodies []string
+	)
+
+	next := Func(func(req *http.Request) (*http.Response, error) {
+		payload, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+
+		gotBodies = append(gotBodies, string(payload))
+
+		attempt := len(bodies)
+		body := &trackedBody{r: strings.NewReader("attempt " + strconv.Itoa(attempt))}
+		bodies = append(bodies, body)
+
+		status := http.StatusInternalServerError
+		if attempt == 2 {
+			status = http.StatusOK
+		}
+
+		return &http.Response{StatusCode: status, Body: body}, nil
+	})
+
+	tr := Retry(
+		Retries(5),
+		RetryWaitTime(time.Millisecond),
+		RetryConditions(func(resp *http.Response, err error) bool {
+			return err != nil || resp.StatusCode >= http.StatusInternalServerError
+		}),
+	)(next)
+
+	req, err := http.NewRequest(http.MethodPost, "http://example.com", strings.NewReader("payload"))
+	require.NoError(t, err)
+
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, []string{"payload", "payload", "payload"}, gotBodies,
+		"every attempt must see the full request body")
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, "attempt 2", string(body))
+
+	require.Len(t, bodies, 3)
+	assert.True(t, bodies[0].closed, "abandoned response body must be closed")
+	assert.True(t, bodies[1].closed, "abandoned response body must be closed")
+}
+
+func TestRetryContextCanceledDuringBackoff(t *testing.T) {
+	body := &trackedBody{r: strings.NewReader("try again")}
+	next := Func(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusInternalServerError, Body: body}, nil
+	})
+
+	tr := Retry(
+		Retries(3),
+		RetryWaitTime(time.Second),
+		RetryMaxWaitTime(time.Second),
+		RetryConditions(func(resp *http.Response, err error) bool {
+			return err != nil || resp.StatusCode >= http.StatusInternalServerError
+		}),
+	)(next)
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(req.Context(), 30*time.Millisecond)
+	defer cancel()
+
+	resp, err := tr.RoundTrip(req.WithContext(ctx))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Nil(t, resp, "roundtripper must not return both a response and an error")
+	assert.True(t, body.closed, "abandoned response body must be closed")
+}
+
+func TestRetryZeroWaitTimes(t *testing.T) {
+	tests := []struct {
+		name string
+		opt  RetryOption
+	}{
+		{"zero wait time", RetryWaitTime(0)},
+		{"zero max wait time", RetryMaxWaitTime(0)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			next := Func(func(*http.Request) (*http.Response, error) {
+				calls++
+				return nil, errors.New("always fail")
+			})
+
+			req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+			require.NoError(t, err)
+
+			_, err = Retry(Retries(1), tt.opt)(next).RoundTrip(req)
+			require.EqualError(t, err, "always fail")
+			assert.Equal(t, 2, calls)
+		})
+	}
+}
+
+func TestRetryNegativeRetries(t *testing.T) {
+	calls := 0
+	next := Func(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("always fail")
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+
+	_, err = Retry(Retries(-1))(next).RoundTrip(req)
+	require.EqualError(t, err, "always fail")
+	assert.Equal(t, 1, calls, "negative retries must still send the request once")
+}
+
+func TestRetryDoesNotMutateCallerRequest(t *testing.T) {
+	req, err := http.NewRequest(http.MethodPost, "http://example.com", strings.NewReader("payload"))
+	require.NoError(t, err)
+	req.GetBody = nil // force the buffering path
+
+	origBody := req.Body
+
+	next := Func(func(r *http.Request) (*http.Response, error) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			return nil, err
+		}
+
+		return nil, errors.New("always fail")
+	})
+
+	_, err = Retry(Retries(1), RetryWaitTime(time.Millisecond))(next).RoundTrip(req)
+	require.EqualError(t, err, "always fail")
+
+	assert.Equal(t, origBody, req.Body, "Retry must not replace the caller's request body")
+	assert.Nil(t, req.GetBody, "Retry must not install GetBody on the caller's request")
+}
+
+func TestRetryReusesCallerGetBody(t *testing.T) {
+	req, err := http.NewRequest(http.MethodPost, "http://example.com", strings.NewReader("payload"))
+	require.NoError(t, err)
+
+	getBodyCalls := 0
+	orig := req.GetBody
+	req.GetBody = func() (io.ReadCloser, error) {
+		getBodyCalls++
+		return orig()
+	}
+
+	attempts := 0
+	next := Func(func(r *http.Request) (*http.Response, error) {
+		attempts++
+
+		b, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "payload", string(b))
+
+		return nil, errors.New("always fail")
+	})
+
+	_, err = Retry(Retries(2), RetryWaitTime(time.Millisecond))(next).RoundTrip(req)
+	require.EqualError(t, err, "always fail")
+	assert.Equal(t, 3, attempts)
+	assert.Equal(t, 2, getBodyCalls, "rewinding must go through the caller's GetBody instead of buffering")
+}
+
+// trackedBody records whether the response body was closed.
+type trackedBody struct {
+	r      io.Reader
+	closed bool
+}
+
+func (b *trackedBody) Read(p []byte) (int, error) {
+	return b.r.Read(p)
+}
+
+func (b *trackedBody) Close() error {
+	b.closed = true
+
+	return nil
 }
 
 func TestJitterBackoff(t *testing.T) {
