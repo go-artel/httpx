@@ -18,6 +18,8 @@ func Throttler(limit int64) func(next http.RoundTripper) http.RoundTripper {
 	fn := func(next http.RoundTripper) http.RoundTripper {
 		return Func(func(req *http.Request) (*http.Response, error) {
 			if err := sema.Acquire(req.Context(), 1); err != nil {
+				closeRequestBody(req)
+
 				return nil, fmt.Errorf("throttler semaphore acquire: %w", err)
 			}
 			defer sema.Release(1)

@@ -33,6 +33,10 @@ func RequestDumper(maxBodySize int, log *slog.Logger) func(http.RoundTripper) ht
 		fn := func(req *http.Request) (*http.Response, error) {
 			ctx := req.Context()
 
+			// according to RoundTripper spec, we shouldn't modify the origin
+			// request; the shared body is still consumed, which the spec allows
+			req = req.Clone(ctx)
+
 			dump, err := httpx.DumpRequest(req, maxBodySize)
 			if err != nil {
 				log.LogAttrs(
@@ -43,6 +47,7 @@ func RequestDumper(maxBodySize int, log *slog.Logger) func(http.RoundTripper) ht
 					slog.String("request", string(dump)),
 					slogx.Error(err),
 				)
+				closeRequestBody(req)
 
 				return nil, fmt.Errorf("failed to dump request: %w", err)
 			}
@@ -106,6 +111,8 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.RoundTripper) h
 					slog.String("response", string(dump)),
 					slogx.Error(err),
 				)
+				// the response is abandoned: release its connection
+				drainBody(resp.Body)
 
 				return nil, fmt.Errorf("failed to dump response: %w", err)
 			}

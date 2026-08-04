@@ -452,3 +452,22 @@ func TestResponseLoggerSkipsUpgradeResponseBody(t *testing.T) {
 	require.Equal(t, 1, rec.Len())
 	assert.Equal(t, "Received HTTP response", rec.All()[0].Message)
 }
+
+func TestResponseLoggerClosesBodyOnExtractError(t *testing.T) {
+	// the response is abandoned when its info cannot be extracted; leaving the
+	// body unclosed would leak the connection
+	body := &closeTrackingBody{r: errReader{}}
+	rt := Func(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})
+
+	log, _ := logtest.New()
+
+	req, err := http.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+	require.NoError(t, err)
+
+	resp, err := Wrap(rt, ResponseLogger(8, log)).RoundTrip(req)
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	assert.True(t, body.closed, "the abandoned response body must be closed")
+}

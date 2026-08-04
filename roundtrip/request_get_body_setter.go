@@ -23,6 +23,8 @@ func RequestGetBodySetter(next http.RoundTripper) http.RoundTripper {
 	fn := func(req *http.Request) (*http.Response, error) {
 		newReq, err := newReqWithGetBody(req)
 		if err != nil {
+			closeRequestBody(req)
+
 			return nil, err
 		}
 

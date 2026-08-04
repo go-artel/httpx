@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -386,14 +387,14 @@ func TestJitterBackoff(t *testing.T) {
 			min:      1 * time.Millisecond,
 			max:      10 * time.Millisecond,
 			attempt:  1,
-			expected: 2 * time.Millisecond, // this should be an approximation as jitterBackoff includes randomness
+			expected: 4 * time.Millisecond, // this should be an approximation as jitterBackoff includes randomness
 		},
 		{
 			name:     "Third attempt",
 			min:      1 * time.Millisecond,
 			max:      10 * time.Millisecond,
 			attempt:  3,
-			expected: 8 * time.Millisecond, // this should be an approximation as jitterBackoff includes randomness
+			expected: 10 * time.Millisecond, // this should be an approximation as jitterBackoff includes randomness
 		},
 		{
 			name:     "Attempt exceeding max",
@@ -411,4 +412,91 @@ func TestJitterBackoff(t *testing.T) {
 			assert.LessOrEqual(t, actual, tt.expected)
 		})
 	}
+}
+
+func TestRetryNilResponseBody(t *testing.T) {
+	// a nonconforming inner tripper (a mock) may return a response without a
+	// body; retrying it must not panic in drainBody
+	attempts := 0
+	rt := Func(func(*http.Request) (*http.Response, error) {
+		attempts++
+		return &http.Response{StatusCode: http.StatusServiceUnavailable}, nil
+	})
+
+	cond := func(resp *http.Response, err error) bool {
+		return err != nil || (resp != nil && resp.StatusCode >= 500)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+	require.NoError(t, err)
+
+	var resp *http.Response
+	require.NotPanics(t, func() {
+		resp, err = Retry(
+			Retries(2),
+			RetryWaitTime(time.Millisecond),
+			RetryMaxWaitTime(2*time.Millisecond),
+			RetryConditions(cond),
+		)(rt).RoundTrip(req)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Equal(t, 3, attempts)
+}
+
+func TestRetryPreservesNoBody(t *testing.T) {
+	// buffering http.NoBody would flip Content-Length: 0 into chunked
+	// transfer encoding
+	var seenBody io.ReadCloser
+	rt := Func(func(r *http.Request) (*http.Response, error) {
+		seenBody = r.Body
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+
+	req := &http.Request{Method: http.MethodPost, URL: mustParseURL(t, "http://localhost"), Body: http.NoBody}
+
+	resp, err := Retry()(rt).RoundTrip(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.NoBody, seenBody, "http.NoBody must reach the transport untouched")
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+
+	u, err := url.Parse(raw)
+	require.NoError(t, err)
+
+	return u
+}
+
+func TestJitterBackoffFirstRetryHasJitter(t *testing.T) {
+	seen := make(map[time.Duration]struct{})
+	for range 32 {
+		seen[jitterBackoff(100*time.Millisecond, 2*time.Second, 0)] = struct{}{}
+	}
+
+	assert.Greater(t, len(seen), 1, "the first retry must not always wait exactly minDuration — that is a thundering herd")
+}
+
+func TestJitterBackoffHonorsMaxBelowMin(t *testing.T) {
+	got := jitterBackoff(5*time.Second, time.Second, 0)
+	assert.LessOrEqual(t, got, time.Second, "RetryMaxWaitTime must cap the wait even when it is below RetryWaitTime")
+}
+
+// closeTrackingBody tracks whether it was closed; reads are delegated.
+type closeTrackingBody struct {
+	r      io.Reader
+	closed bool
+}
+
+func (c *closeTrackingBody) Read(p []byte) (int, error) {
+	return c.r.Read(p)
+}
+
+func (c *closeTrackingBody) Close() error {
+	c.closed = true
+
+	return nil
 }

@@ -152,6 +152,13 @@ func (wb *wrappedBody) Write(p []byte) (int, error) {
 }
 
 func (wb *wrappedBody) Read(b []byte) (int, error) {
+	// a nonconforming tripper may return no body; mirror Close's nil check
+	// instead of panicking
+	if wb.body == nil {
+		wb.span.End()
+		return 0, io.EOF
+	}
+
 	n, err := wb.body.Read(b)
 
 	switch err {

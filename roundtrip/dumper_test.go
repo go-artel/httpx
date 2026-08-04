@@ -272,3 +272,28 @@ func TestResponseDumperSkipsUpgradeResponseBody(t *testing.T) {
 	assert.Equal(t, "Received HTTP response", entry.Message)
 	assert.NotContains(t, entry.Attrs["response_dump"], "hijacked stream")
 }
+
+func TestResponseDumperClosesBodyOnDumpError(t *testing.T) {
+	// the response is abandoned when it cannot be dumped; leaving the body
+	// unclosed would leak the connection
+	body := &closeTrackingBody{r: errReader{}}
+	rt := Func(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Proto:      "HTTP/1.1",
+			ProtoMajor: 1,
+			ProtoMinor: 1,
+			Body:       body,
+		}, nil
+	})
+
+	log, _ := logtest.New()
+
+	req, err := http.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+	require.NoError(t, err)
+
+	resp, err := Wrap(rt, ResponseDumper(8, log)).RoundTrip(req)
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	assert.True(t, body.closed, "the abandoned response body must be closed")
+}

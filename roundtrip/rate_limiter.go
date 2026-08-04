@@ -12,6 +12,8 @@ func RateLimiter(limiter *rate.Limiter) func(http.RoundTripper) http.RoundTrippe
 	return func(next http.RoundTripper) http.RoundTripper {
 		fn := func(req *http.Request) (*http.Response, error) {
 			if err := limiter.Wait(req.Context()); err != nil {
+				closeRequestBody(req)
+
 				return nil, fmt.Errorf("rate limiter: %w", err)
 			}
 

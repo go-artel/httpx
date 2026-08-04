@@ -108,9 +108,7 @@ func retryRoundTrip(cfg *retryConfig, next http.RoundTripper, req *http.Request)
 	// according to RoundTripper spec, we shouldn't modify the origin request
 	req = req.Clone(req.Context())
 
-	// make the body replayable across attempts; reuse the caller's GetBody
-	// instead of buffering when it is available
-	if req.Body != nil && req.GetBody == nil && cfg.maxRetries > 0 {
+	if needsReplayableBody(cfg, req) {
 		if err := bufferReplayableBody(req); err != nil {
 			return nil, err
 		}
@@ -166,11 +164,22 @@ func retryRoundTrip(cfg *retryConfig, next http.RoundTripper, req *http.Request)
 	return resp, err
 }
 
+// needsReplayableBody reports whether the body must be buffered up front to
+// survive retries: only when retries are enabled and the caller provided
+// neither a GetBody to rewind with nor a body that replays by itself.
+// Buffering http.NoBody would flip the request to chunked transfer encoding.
+func needsReplayableBody(cfg *retryConfig, req *http.Request) bool {
+	return cfg.maxRetries > 0 && req.Body != nil && req.Body != http.NoBody && req.GetBody == nil
+}
+
 // bufferReplayableBody buffers the entire req.Body in memory and installs a
-// GetBody that rewinds to it.
+// GetBody that rewinds to it. The original body is closed even when reading
+// it fails: nothing downstream will get the chance to.
 func bufferReplayableBody(req *http.Request) error {
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
+		_ = req.Body.Close() //nolint:errcheck // the read error is the one worth reporting
+
 		return err
 	}
 
@@ -184,10 +193,15 @@ func bufferReplayableBody(req *http.Request) error {
 	return nil
 }
 
-// drainBody releases an abandoned response body: draining a bounded amount lets
-// the transport reuse the connection, closing frees the descriptor either way.
+// drainBody releases an abandoned response body: draining up to 4KiB lets the
+// transport reuse the connection when the remainder is small, larger bodies
+// just get closed; closing frees the descriptor either way.
 func drainBody(body io.ReadCloser) {
 	const drainLimit = 4 << 10
+
+	if body == nil {
+		return
+	}
 
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, drainLimit)) //nolint:errcheck // best-effort release
 	_ = body.Close()                                             //nolint:errcheck // best-effort release
@@ -199,9 +213,17 @@ func jitterBackoff(minDuration, maxDuration time.Duration, attempt int) time.Dur
 	base := float64(minDuration)
 	capLevel := float64(maxDuration)
 
-	temp := math.Min(capLevel, base*math.Exp2(float64(attempt)))
+	// attempt+1: with 2^0 the very first draw lands in [min/2, min) and the
+	// floor below collapses it to exactly minDuration — no jitter at all
+	temp := math.Min(capLevel, base*math.Exp2(float64(attempt+1)))
 	ri := time.Duration(temp / 2)
 	result := max(randDuration(ri), minDuration)
+
+	// honor the cap even when it is below minDuration, but a non-positive cap
+	// means "no cap" rather than "no wait"
+	if maxDuration > 0 {
+		result = min(result, maxDuration)
+	}
 
 	return result
 }

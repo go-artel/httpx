@@ -52,6 +52,12 @@ type closeNotifierReadCloser struct {
 }
 
 func (c *closeNotifierReadCloser) Read(b []byte) (int, error) {
+	// a nonconforming tripper may return no body; mirror Close's nil check
+	// instead of panicking
+	if c.body == nil {
+		return 0, io.EOF
+	}
+
 	return c.body.Read(b)
 }
 
