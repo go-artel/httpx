@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -30,7 +31,8 @@ type Validate func(ctx context.Context, obj any) error
 //
 // The media type is parsed from the Content-Type header and matched exactly;
 // a request with a missing, malformed or unsupported content type is rejected
-// with an error.
+// with an error. Data after the decoded document is rejected — see BindJSON
+// and BindXML.
 func Bind(r *http.Request, obj any, validates ...Validate) error {
 	ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil {
@@ -56,16 +58,25 @@ func Bind(r *http.Request, obj any, validates ...Validate) error {
 //
 // If decoding the XML fails, the function returns the decode error.
 // A nil or empty body is reported as an "empty request body" error.
+// Content after the root element other than whitespace, comments and
+// processing instructions (all legal in an XML document) is rejected:
+// silently ignoring it would let a security filter that parses the whole
+// body and this handler disagree about what the request says.
 func BindXML(r *http.Request, obj any, validates ...Validate) error {
 	if r.Body == nil {
 		return errors.New("empty request body")
 	}
 
-	if err := xml.NewDecoder(r.Body).Decode(obj); err != nil {
+	dec := xml.NewDecoder(r.Body)
+	if err := dec.Decode(obj); err != nil {
 		if errors.Is(err, io.EOF) {
 			return fmt.Errorf("empty request body: %w", err)
 		}
 
+		return err
+	}
+
+	if err := requireXMLEpilogue(dec); err != nil {
 		return err
 	}
 
@@ -78,6 +89,33 @@ func BindXML(r *http.Request, obj any, validates ...Validate) error {
 	return nil
 }
 
+// requireXMLEpilogue consumes what remains after the decoded root element and
+// rejects anything an XML document epilogue may not contain: only whitespace,
+// comments and processing instructions are legal there.
+func requireXMLEpilogue(dec *xml.Decoder) error {
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("trailing data after XML body: %w", err)
+		}
+
+		switch t := tok.(type) {
+		case xml.Comment, xml.ProcInst:
+			// legal in the document epilogue
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) != 0 {
+				return errors.New("trailing data after XML body")
+			}
+		default:
+			return errors.New("trailing data after XML body")
+		}
+	}
+}
+
 // BindJSON decodes a JSON request body into the provided destination
 // object and validates it.
 //
@@ -87,17 +125,25 @@ func BindXML(r *http.Request, obj any, validates ...Validate) error {
 //
 // If decoding the JSON fails, the function returns the decode error.
 // A nil or empty body is reported as an "empty request body" error.
+// Data after the first JSON value is rejected: silently ignoring it would
+// let a security filter that parses the whole body and this handler disagree
+// about what the request says.
 func BindJSON(r *http.Request, obj any, validates ...Validate) error {
 	if r.Body == nil {
 		return errors.New("empty request body")
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(obj); err != nil {
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(obj); err != nil {
 		if errors.Is(err, io.EOF) {
 			return fmt.Errorf("empty request body: %w", err)
 		}
 
 		return err
+	}
+
+	if dec.More() {
+		return errors.New("trailing data after JSON body")
 	}
 
 	for _, validate := range validates {

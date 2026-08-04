@@ -129,3 +129,65 @@ func TestBindEmptyBody(t *testing.T) {
 		require.ErrorIs(t, bindErr, io.EOF)
 	})
 }
+
+func TestBindTrailingData(t *testing.T) {
+	type payload struct {
+		Amount int `json:"amount" xml:"amount"`
+	}
+
+	t.Run("JSON trailing value is rejected", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":1}{"amount":9999}`))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/json")
+
+		var p payload
+		require.ErrorContains(t, Bind(r, &p), "trailing data")
+	})
+
+	t.Run("JSON trailing garbage is rejected", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":1}garbage`))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/json")
+
+		var p payload
+		require.ErrorContains(t, Bind(r, &p), "trailing data")
+	})
+
+	t.Run("JSON trailing whitespace is fine", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader("{\"amount\":1}\n\t "))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/json")
+
+		var p payload
+		require.NoError(t, Bind(r, &p))
+		assert.Equal(t, 1, p.Amount)
+	})
+
+	t.Run("XML second root element is rejected", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(`<payload><amount>1</amount></payload><extra/>`))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/xml")
+
+		var p payload
+		require.ErrorContains(t, Bind(r, &p), "trailing data")
+	})
+
+	t.Run("XML trailing garbage is rejected", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(`<payload><amount>1</amount></payload>garbage`))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/xml")
+
+		var p payload
+		require.ErrorContains(t, Bind(r, &p), "trailing data")
+	})
+
+	t.Run("XML epilogue comment and whitespace are fine", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader("<payload><amount>1</amount></payload>\n<!-- audit trail -->\n"))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "text/xml")
+
+		var p payload
+		require.NoError(t, Bind(r, &p))
+		assert.Equal(t, 1, p.Amount)
+	})
+}
