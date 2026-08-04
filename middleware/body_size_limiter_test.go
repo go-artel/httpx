@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -86,4 +87,17 @@ func TestSizeLimit(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestSizeLimitNilBody(t *testing.T) {
+	called := false
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { called = true })
+
+	req := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/"}}
+	rec := httptest.NewRecorder()
+
+	require.NotPanics(t, func() {
+		BodySizeLimiter(10, slog.New(slog.DiscardHandler))(handler).ServeHTTP(rec, req)
+	})
+	assert.True(t, called, "a nil-body request must reach the handler")
 }

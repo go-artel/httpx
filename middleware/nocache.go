@@ -33,9 +33,13 @@ var etagHeaders = []string{ //nolint:gochecknoglobals // like a constant
 // As per http://wiki.nginx.org/HttpProxyModule - NoCache sets:
 //
 //	Expires: Thu, 01 Jan 1970 00:00:00 UTC
-//	Cache-Control: no-cache, private, max-age=0
+//	Cache-Control: no-cache, no-store, no-transform, must-revalidate, private, max-age=0
 //	X-Accel-Expires: 0
 //	Pragma: no-cache (for HTTP/1.0 proxies/clients)
+//
+// It also strips the conditional-request headers (ETag, If-Modified-Since,
+// If-Match, If-None-Match, If-Range, If-Unmodified-Since) from the request, so
+// the wrapped handler never replies 304.
 func NoCache(h http.Handler) http.Handler {
 	fn := func(w http.ResponseWriter, r *http.Request) {
 		// Delete any ETag headers that may have been set

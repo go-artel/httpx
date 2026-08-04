@@ -25,6 +25,12 @@ func BodySizeLimiter(limit int64, log *slog.Logger) func(http.Handler) http.Hand
 				return
 			}
 
+			// hand-built requests may carry no body at all
+			if r.Body == nil {
+				h.ServeHTTP(w, r)
+				return
+			}
+
 			readLimit := limit + 1
 			if readLimit < 0 { // limit+1 overflowed
 				readLimit = math.MaxInt64

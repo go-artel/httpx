@@ -87,17 +87,6 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 
 			next.ServeHTTP(wrw, r)
 
-			// some headers may be added automatically by GO so imitate some of them
-			if !httpx.IsUpgradeRequest(r) {
-				if wrw.Header().Get("Content-Length") == "" {
-					wrw.Header().Set("Content-Length", strconv.Itoa(body.bytes))
-				}
-
-				if wrw.Header().Get("Content-Type") == "" && body.buf.Len() > 0 {
-					wrw.Header().Set("Content-Type", http.DetectContentType(body.buf.Bytes()))
-				}
-			}
-
 			// determine log level
 			// by default, log level is debug
 			// if status code is >=4xx, log level is warn
@@ -114,12 +103,27 @@ func ResponseDumper(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 				return
 			}
 
+			// net/http adds some headers on the wire; imitate them on a copy for
+			// the dump only — the client-visible headers must not change
+			headers := wrw.Header()
+			if !httpx.IsUpgradeRequest(r) {
+				headers = headers.Clone()
+
+				if headers.Get("Content-Length") == "" {
+					headers.Set("Content-Length", strconv.Itoa(body.bytes))
+				}
+
+				if headers.Get("Content-Type") == "" && body.buf.Len() > 0 {
+					headers.Set("Content-Type", http.DetectContentType(body.buf.Bytes()))
+				}
+			}
+
 			fakeResp := &http.Response{
 				StatusCode:    wrw.Status(),
 				Proto:         r.Proto,
 				ProtoMajor:    r.ProtoMajor,
 				ProtoMinor:    r.ProtoMinor,
-				Header:        wrw.Header(),
+				Header:        headers,
 				ContentLength: int64(body.bytes),
 				// don't put body here for reducing allocations
 			}

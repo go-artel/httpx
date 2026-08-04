@@ -549,3 +549,55 @@ func TestLoggerWithoutContextAwareHandler(t *testing.T) {
 	_, ok = respLine.Attr("request")
 	assert.False(t, ok, "cross-line context attributes require a context-aware handler")
 }
+
+func TestResponseLogRecordersOutOfRangeNegativeLimit(t *testing.T) {
+	middlewares := map[string]func(int, *slog.Logger) func(http.Handler) http.Handler{
+		"ResponseLogger": ResponseLogger,
+		"ResponseDumper": ResponseDumper,
+	}
+
+	for name, mw := range middlewares {
+		t.Run(name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, err := w.Write([]byte("hello"))
+				assert.NoError(t, err)
+			})
+
+			log, _ := logtest.New()
+			rec := httptest.NewRecorder()
+
+			// the documented contract: any negative limit but -1 behaves like 0
+			require.NotPanics(t, func() {
+				mw(-2, log)(handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+			})
+			assert.Equal(t, "hello", rec.Body.String())
+		})
+	}
+}
+
+func TestResponseLogRecordersDoNotMutateClientHeaders(t *testing.T) {
+	middlewares := map[string]func(int, *slog.Logger) func(http.Handler) http.Handler{
+		"ResponseLogger": ResponseLogger,
+		"ResponseDumper": ResponseDumper,
+	}
+
+	for name, mw := range middlewares {
+		t.Run(name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, err := w.Write([]byte("hello"))
+				assert.NoError(t, err)
+			})
+
+			log, logs := logtest.New()
+			rec := httptest.NewRecorder()
+
+			mw(-1, log)(handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+
+			require.NotEmpty(t, logs.All(), "the log record must be emitted")
+			assert.Empty(t, rec.Header().Get("Content-Length"),
+				"the imitated Content-Length must stay in the log record, not reach the client")
+			assert.Empty(t, rec.Header().Get("Content-Type"),
+				"the sniffed Content-Type must stay in the log record, not reach the client")
+		})
+	}
+}

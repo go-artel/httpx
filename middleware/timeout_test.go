@@ -45,13 +45,14 @@ func TestTimeout(t *testing.T) {
 		assert.Equal(t, []int{http.StatusOK}, counter.calls, "504 must not be written over an already sent status")
 	})
 
-	t.Run("upgrade request is not answered with 504", func(t *testing.T) {
+	t.Run("upgrade request passes through without a deadline", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 		req.Header.Set("Connection", "Upgrade")
 		req.Header.Set("Upgrade", "websocket")
 
 		handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			<-r.Context().Done()
+			_, hasDeadline := r.Context().Deadline()
+			assert.False(t, hasDeadline, "an upgraded connection must not get a deadline that would kill it mid-stream")
 		})
 
 		counter := &headerCallCounter{ResponseWriter: httptest.NewRecorder()}

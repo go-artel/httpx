@@ -31,8 +31,8 @@ func (l *bodyBuffer) Write(b []byte) (int, error) {
 
 	l.bytes += bytesLen
 
-	// zero limit or already truncated
-	if l.limit == 0 || l.truncated {
+	// zero limit (any negative limit but -1 behaves like 0) or already truncated
+	if l.limit == 0 || l.limit < -1 || l.truncated {
 		return len(b), nil
 	}
 

@@ -89,17 +89,6 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 
 			next.ServeHTTP(wrw, r)
 
-			// some headers may be added automatically by GO so imitate some of them
-			if !httpx.IsUpgradeRequest(r) {
-				if wrw.Header().Get("Content-Length") == "" {
-					wrw.Header().Set("Content-Length", strconv.Itoa(body.bytes))
-				}
-
-				if wrw.Header().Get("Content-Type") == "" && body.buf.Len() > 0 {
-					wrw.Header().Set("Content-Type", http.DetectContentType(body.buf.Bytes()))
-				}
-			}
-
 			// determine log level
 			// by default, log level is debug
 			// if status code is >=4xx, log level is warn
@@ -116,15 +105,30 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 				return
 			}
 
-			// fake http.Response for dumping and don't put body.buf.Bytes() here for reducing allocations
+			// net/http adds some headers on the wire; imitate them on a copy for
+			// the log record only — the client-visible headers must not change
+			headers := wrw.Header()
+			if !httpx.IsUpgradeRequest(r) {
+				headers = headers.Clone()
+
+				if headers.Get("Content-Length") == "" {
+					headers.Set("Content-Length", strconv.Itoa(body.bytes))
+				}
+
+				if headers.Get("Content-Type") == "" && body.buf.Len() > 0 {
+					headers.Set("Content-Type", http.DetectContentType(body.buf.Bytes()))
+				}
+			}
+
 			respInfo, _ := httpx.ExtractResponseInfo(&http.Response{ //nolint:errcheck // should never fail
 				StatusCode: wrw.Status(),
 				Proto:      r.Proto,
-				Header:     wrw.Header(),
+				Header:     headers,
 			}, 0)
 
 			if maxBodySize > 0 || maxBodySize == -1 {
-				respInfo.Body = body.buf.Bytes()
+				// clone: body.buf returns to the pool when this handler exits
+				respInfo.Body = bytes.Clone(body.buf.Bytes())
 			}
 
 			log.LogAttrs(
