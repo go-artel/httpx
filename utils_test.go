@@ -51,6 +51,13 @@ func TestExtractRealIP(t *testing.T) {
 		req.Header.Add("X-Forwarded-For", "1.2.3.4 , 2.3.4.5")
 		assert.Equal(t, "1.2.3.4", ExtractRealIP(req))
 	})
+
+	t.Run("invalid header falls through to the next one", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+		req.Header.Add("CF-Connecting-IP", "unknown")
+		req.Header.Add("X-Real-IP", "203.0.113.5")
+		assert.Equal(t, "203.0.113.5", ExtractRealIP(req))
+	})
 }
 
 func TestIsUpgradeRequest(t *testing.T) {

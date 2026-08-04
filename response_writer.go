@@ -89,7 +89,8 @@ type WrapResponseWriter interface {
 	Tee(io.Writer)
 	// Unwrap returns the original proxied target.
 	Unwrap() http.ResponseWriter
-	// Error returns the first error on Write.
+	// Error returns the first error recorded while writing the body
+	// (via Write or ReadFrom).
 	Error() error
 }
 
@@ -257,7 +258,7 @@ var (
 )
 
 // http2FancyWriter is a HTTP2 writer that additionally satisfies
-// http.Flusher, and io.ReaderFrom. It exists for the common case
+// http.Flusher and http.Pusher. It exists for the common case
 // of wrapping the http.ResponseWriter that package http gives you, in order to
 // make the proxied object support the full method set of the proxied object.
 type http2FancyWriter struct {

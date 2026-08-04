@@ -38,12 +38,10 @@ func NewMIMEMatcher(patterns []string) *MIMEMatcher {
 
 // parseMIMEPattern parses a single pattern
 func parseMIMEPattern(pattern string) *mimePattern {
+	// Remove parameters if any (charset, etc.); trim after cutting so optional
+	// whitespace before ";" (legal OWS) does not stick to the subtype.
+	pattern, _, _ = strings.Cut(pattern, ";")
 	pattern = strings.TrimSpace(strings.ToLower(pattern))
-
-	// Remove parameters if any (charset, etc.)
-	if before, _, found := strings.Cut(pattern, ";"); found {
-		pattern = before
-	}
 
 	parts := strings.SplitN(pattern, "/", 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
@@ -64,12 +62,10 @@ func (m *MIMEMatcher) Matches(mimeType string) bool {
 		return true
 	}
 
+	// Remove parameters if any (charset, etc.); trim after cutting so optional
+	// whitespace before ";" (legal OWS) does not stick to the subtype.
+	mimeType, _, _ = strings.Cut(mimeType, ";")
 	mimeType = strings.TrimSpace(strings.ToLower(mimeType))
-
-	// Remove parameters if any (charset, etc.)
-	if before, _, found := strings.Cut(mimeType, ";"); found {
-		mimeType = before
-	}
 
 	parts := strings.SplitN(mimeType, "/", 2)
 	if len(parts) != 2 {

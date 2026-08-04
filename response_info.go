@@ -57,7 +57,9 @@ func (ri *ResponseInfo) UnmarshalJSON(data []byte) error {
 	}
 
 	*ri = ResponseInfo(aux.Aux)
-	ri.Body = s2b(aux.Body)
+	// copy instead of s2b: the caller may mutate Body, aliasing string memory
+	// would be undefined behavior
+	ri.Body = []byte(aux.Body)
 
 	return nil
 }

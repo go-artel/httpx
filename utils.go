@@ -9,35 +9,33 @@ import (
 )
 
 // ExtractRealIP returns the client IP address extracted from the request
-// headers: CF-Connecting-IP, True-Client-IP, X-Real-IP, X-Forwarded-For.
-// It returns an empty string when no header carries a valid IP.
+// headers, in priority order: CF-Connecting-IP, True-Client-IP, X-Real-IP,
+// X-Forwarded-For (first entry). A header whose value is not a valid IP is
+// skipped in favor of the next one; an empty string is returned when no header
+// carries a valid IP.
 func ExtractRealIP(req *http.Request) string {
-	var ip string
+	// https://support.cloudflare.com/hc/en-us/articles/200170786 (CF-Connecting-IP)
+	// https://support.cloudflare.com/hc/en-us/articles/206776727-Understanding-the-True-Client-IP-Header
+	// http://nginx.org/en/docs/http/ngx_http_realip_module.html (X-Real-IP)
+	// https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-For
+	candidates := []string{
+		req.Header.Get("CF-Connecting-IP"),
+		req.Header.Get("True-Client-IP"),
+		req.Header.Get("X-Real-IP"),
+	}
 
-	if cfcip := req.Header.Get("CF-Connecting-IP"); cfcip != "" {
-		// https://support.cloudflare.com/hc/en-us/articles/200170786
-		ip = cfcip
-	} else if tcip := req.Header.Get("True-Client-IP"); tcip != "" {
-		// https://support.cloudflare.com/hc/en-us/articles/206776727-Understanding-the-True-Client-IP-Header
-		ip = tcip
-	} else if xrip := req.Header.Get("X-Real-IP"); xrip != "" {
-		// http://nginx.org/en/docs/http/ngx_http_realip_module.html
-		ip = xrip
-	} else if xff := req.Header.Get("X-Forwarded-For"); xff != "" {
-		// https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-For
-		i := strings.Index(xff, ",")
-		if i == -1 {
-			i = len(xff)
+	if xff := req.Header.Get("X-Forwarded-For"); xff != "" {
+		first, _, _ := strings.Cut(xff, ",")
+		candidates = append(candidates, strings.TrimSpace(first))
+	}
+
+	for _, ip := range candidates {
+		if ip != "" && net.ParseIP(ip) != nil {
+			return ip
 		}
-
-		ip = strings.TrimSpace(xff[:i])
 	}
 
-	if ip == "" || net.ParseIP(ip) == nil {
-		return ""
-	}
-
-	return ip
+	return ""
 }
 
 // IsUpgradeRequest determines if an HTTP request is requesting a protocol upgrade.

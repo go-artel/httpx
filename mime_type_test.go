@@ -444,3 +444,12 @@ func BenchmarkMatches_WithParameters(b *testing.B) {
 		matcher.Matches(mimeType)
 	}
 }
+
+func TestMIMEMatcherWhitespaceBeforeParams(t *testing.T) {
+	// optional whitespace before ";" is legal OWS per RFC 9110 5.6.6 and must
+	// not stick to the subtype
+	matcher := NewMIMEMatcher([]string{"application/json", "text/html ; charset=utf-8"})
+
+	assert.True(t, matcher.Matches("application/json ; charset=utf-8"))
+	assert.True(t, matcher.Matches("text/html"))
+}
