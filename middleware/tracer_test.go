@@ -226,3 +226,25 @@ func TestTracerWithNilPropagators(t *testing.T) {
 	require.NotPanics(t, func() { handler.ServeHTTP(rec, req) })
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
+
+func TestTracerPanickingHandlerStillProducesSpan(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tracerProvider := sdktrace.NewTracerProvider(
+		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+		sdktrace.WithSyncer(exporter),
+	)
+
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("handler exploded")
+	})
+
+	wrapped := Tracer(WithTracerProvider(tracerProvider))(handler)
+
+	require.Panics(t, func() {
+		wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	}, "the panic must keep unwinding to Recoverer")
+
+	spans := exporter.GetSpans()
+	require.Len(t, spans, 1, "the span must be completed despite the panic")
+	assert.Equal(t, codes.Error, spans[0].Status.Code)
+}

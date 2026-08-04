@@ -16,7 +16,8 @@ import (
 // (headers are still logged), -1 logs it in full, a positive value truncates
 // the logged body to maxBodySize bytes, and any other negative value behaves
 // like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
-// it for -1) and the body is restored for the actual exchange.
+// it for -1) and the body is restored for the actual exchange. See
+// RequestLogger for the memory implications of -1.
 func Logger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return Wrap(next, RequestLogger(maxBodySize, log), ResponseLogger(maxBodySize, log))
@@ -30,6 +31,11 @@ func Logger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler {
 // the logged body to maxBodySize bytes, and any other negative value behaves
 // like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
 // it for -1) and the body is restored for the actual exchange.
+//
+// With -1 the entire request body is buffered in memory before the handler
+// runs — unbounded for untrusted input and blocking for streaming uploads.
+// On internet-facing servers use a positive limit or put BodySizeLimiter in
+// front.
 func RequestLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.Handler { //nolint:lll // can't avoid
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +83,7 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 				buf := bufPool.Get().(*bytes.Buffer) //nolint:errcheck // must be ok
 				buf.Reset()
 
-				defer bufPool.Put(buf)
+				defer putBuf(buf)
 
 				body.buf = buf
 			}
@@ -87,55 +93,67 @@ func ResponseLogger(maxBodySize int, log *slog.Logger) func(http.Handler) http.H
 
 			start := time.Now()
 
+			// the record is emitted in a defer, so a panicking handler is
+			// still logged regardless of where Recoverer sits in the chain
+			completed := false
+			defer func() {
+				// determine log level
+				// by default, log level is debug
+				// if status code is >=4xx, log level is warn
+				// if status code is >=5xx (or the handler panicked), log level is error
+				logLevel := slog.LevelDebug
+				if !completed || wrw.Status() >= 500 {
+					logLevel = slog.LevelError
+				} else if wrw.Status() >= 400 {
+					logLevel = slog.LevelWarn
+				}
+
+				// skip additional processing if log level is not enabled
+				if !log.Enabled(ctx, logLevel) {
+					return
+				}
+
+				// net/http adds some headers on the wire; imitate them on a copy for
+				// the log record only — the client-visible headers must not change
+				headers := wrw.Header()
+				if !httpx.IsUpgradeRequest(r) {
+					headers = headers.Clone()
+
+					if headers.Get("Content-Length") == "" {
+						headers.Set("Content-Length", strconv.Itoa(body.bytes))
+					}
+
+					if headers.Get("Content-Type") == "" && body.buf.Len() > 0 {
+						headers.Set("Content-Type", http.DetectContentType(body.buf.Bytes()))
+					}
+				}
+
+				respInfo, _ := httpx.ExtractResponseInfo(&http.Response{ //nolint:errcheck // should never fail
+					StatusCode: wrw.Status(),
+					Proto:      r.Proto,
+					Header:     headers,
+				}, 0)
+
+				if maxBodySize > 0 || maxBodySize == -1 {
+					// clone: body.buf returns to the pool when this handler exits
+					respInfo.Body = bytes.Clone(body.buf.Bytes())
+				}
+
+				attrs := []slog.Attr{
+					slog.Duration("duration", time.Since(start)),
+					slog.Any("response", respInfo),
+				}
+
+				if !completed {
+					attrs = append(attrs, slog.Bool("panicked", true))
+				}
+
+				log.LogAttrs(ctx, logLevel, "Generated response", attrs...)
+			}()
+
 			next.ServeHTTP(wrw, r)
 
-			// determine log level
-			// by default, log level is debug
-			// if status code is >=4xx, log level is warn
-			// if status code is >=5xx, log level is error
-			logLevel := slog.LevelDebug
-			if wrw.Status() >= 500 {
-				logLevel = slog.LevelError
-			} else if wrw.Status() >= 400 {
-				logLevel = slog.LevelWarn
-			}
-
-			// skip additional processing if log level is not enabled
-			if !log.Enabled(ctx, logLevel) {
-				return
-			}
-
-			// net/http adds some headers on the wire; imitate them on a copy for
-			// the log record only — the client-visible headers must not change
-			headers := wrw.Header()
-			if !httpx.IsUpgradeRequest(r) {
-				headers = headers.Clone()
-
-				if headers.Get("Content-Length") == "" {
-					headers.Set("Content-Length", strconv.Itoa(body.bytes))
-				}
-
-				if headers.Get("Content-Type") == "" && body.buf.Len() > 0 {
-					headers.Set("Content-Type", http.DetectContentType(body.buf.Bytes()))
-				}
-			}
-
-			respInfo, _ := httpx.ExtractResponseInfo(&http.Response{ //nolint:errcheck // should never fail
-				StatusCode: wrw.Status(),
-				Proto:      r.Proto,
-				Header:     headers,
-			}, 0)
-
-			if maxBodySize > 0 || maxBodySize == -1 {
-				// clone: body.buf returns to the pool when this handler exits
-				respInfo.Body = bytes.Clone(body.buf.Bytes())
-			}
-
-			log.LogAttrs(
-				ctx, logLevel, "Generated response",
-				slog.Duration("duration", time.Since(start)),
-				slog.Any("response", respInfo),
-			)
+			completed = true
 		}
 
 		return http.HandlerFunc(fn)

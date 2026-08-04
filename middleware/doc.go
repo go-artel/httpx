@@ -17,4 +17,11 @@
 //	)
 //
 //	http.ListenAndServe(":8080", handler)
+//
+// The observability middlewares (Tracer, Meter, AccessLogger, Logger, Dumper,
+// WriteErrorLogger) emit their telemetry in a defer, so a panicking handler
+// still produces a span and log lines (marked panicked=true, at error level)
+// no matter where Recoverer sits in the chain. Keeping Recoverer innermost is
+// still recommended: then the 500 it writes is visible to the loggers around
+// it.
 package middleware

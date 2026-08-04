@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-artel/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -107,4 +108,42 @@ func TestThrottler(t *testing.T) {
 			assert.Equal(t, http.StatusOK, code, "in-flight requests must complete successfully")
 		}
 	})
+}
+
+func TestThrottlerBypassesUpgradeRequests(t *testing.T) {
+	const limit = 1
+
+	entered := make(chan struct{}, limit)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if httpx.IsUpgradeRequest(r) {
+			w.WriteHeader(http.StatusSwitchingProtocols)
+			return
+		}
+
+		entered <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusOK)
+	})
+
+	throttled := Throttler(limit)(handler)
+
+	// occupy the only slot with a blocked regular request
+	go func() {
+		throttled.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	}()
+	<-entered
+
+	// an upgrade request must pass even with the limit exhausted: its handler
+	// lives as long as the connection and would starve the capacity otherwise
+	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+
+	rec := httptest.NewRecorder()
+	throttled.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusSwitchingProtocols, rec.Code, "upgrade request must bypass the throttler limit")
 }

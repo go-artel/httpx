@@ -9,6 +9,7 @@ import (
 	"github.com/go-artel/httpx/internal/semconv"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	otelsemconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 	"go.opentelemetry.io/otel/trace"
@@ -98,43 +99,61 @@ func Tracer(opts ...TracerOption) func(http.Handler) http.Handler {
 			}
 
 			ctx, span := tracer.Start(ctx, "http_request", spanOpts...)
-			defer span.End()
 
 			bw := newBodyWrapper(r)
 			wrw := httpx.NewWrapResponseWriter(w, r.ProtoMajor)
+
+			// the span is completed in a defer so a panicking handler still
+			// produces one; the panic itself keeps unwinding to Recoverer
+			// wherever it sits in the chain
+			completed := false
+			defer func() { endSpan(span, bw, wrw, completed) }()
+
 			next.ServeHTTP(wrw, r.WithContext(ctx))
 
-			attributes := make([]attribute.KeyValue, 0, 1)
-
-			// body wrapper
-			if read := bw.bytes; read > 0 {
-				attributes = append(attributes, otelsemconv.HTTPRequestBodySize(read))
-			}
-
-			if rerr := bw.err; rerr != nil && !errors.Is(rerr, io.EOF) {
-				attributes = append(attributes, attribute.Key("http.read_error").String(rerr.Error()))
-			}
-
-			// wrap response writer
-			if wrote := wrw.BytesWritten(); wrote > 0 {
-				attributes = append(attributes, otelsemconv.HTTPResponseBodySize(wrote))
-			}
-
-			if werr := wrw.Error(); werr != nil && !errors.Is(werr, io.EOF) {
-				attributes = append(attributes, attribute.Key("http.write_error").String(werr.Error()))
-			}
-
-			if status := wrw.Status(); status > 0 {
-				attributes = append(attributes, otelsemconv.HTTPResponseStatusCode(status))
-
-				span.SetStatus(semconv.ServerStatus(status))
-			}
-
-			span.SetAttributes(attributes...)
+			completed = true
 		}
 
 		return http.HandlerFunc(fn)
 	}
+}
+
+// endSpan completes the request span from what the body and writer wrappers
+// observed; completed is false when the handler panicked instead of returning.
+func endSpan(span trace.Span, bw *bodyWrapper, wrw httpx.WrapResponseWriter, completed bool) {
+	defer span.End()
+
+	attributes := make([]attribute.KeyValue, 0, 1)
+
+	// body wrapper
+	if read := bw.bytes; read > 0 {
+		attributes = append(attributes, otelsemconv.HTTPRequestBodySize(read))
+	}
+
+	if rerr := bw.err; rerr != nil && !errors.Is(rerr, io.EOF) {
+		attributes = append(attributes, attribute.Key("http.read_error").String(rerr.Error()))
+	}
+
+	// wrap response writer
+	if wrote := wrw.BytesWritten(); wrote > 0 {
+		attributes = append(attributes, otelsemconv.HTTPResponseBodySize(wrote))
+	}
+
+	if werr := wrw.Error(); werr != nil && !errors.Is(werr, io.EOF) {
+		attributes = append(attributes, attribute.Key("http.write_error").String(werr.Error()))
+	}
+
+	if status := wrw.Status(); status > 0 && (completed || wrw.Written()) {
+		attributes = append(attributes, otelsemconv.HTTPResponseStatusCode(status))
+	}
+
+	if !completed {
+		span.SetStatus(codes.Error, "panic while handling the request")
+	} else if status := wrw.Status(); status > 0 {
+		span.SetStatus(semconv.ServerStatus(status))
+	}
+
+	span.SetAttributes(attributes...)
 }
 
 var _ io.ReadCloser = &bodyWrapper{}

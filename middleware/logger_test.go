@@ -601,3 +601,21 @@ func TestResponseLogRecordersDoNotMutateClientHeaders(t *testing.T) {
 		})
 	}
 }
+
+func TestResponseLoggerPanickingHandlerStillLogged(t *testing.T) {
+	log, logs := logtest.New()
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("partial"))
+		panic("handler exploded")
+	})
+
+	require.Panics(t, func() {
+		ResponseLogger(-1, log)(handler).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	}, "the panic must keep unwinding to Recoverer")
+
+	entries := logs.FilterMessage("Generated response")
+	require.Len(t, entries, 1, "the response record must be emitted despite the panic")
+	assert.Equal(t, slog.LevelError, entries[0].Level)
+	assert.Equal(t, true, entries[0].Attrs["panicked"])
+}

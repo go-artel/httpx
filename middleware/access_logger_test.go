@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -37,4 +38,21 @@ func TestAccessLogger(t *testing.T) {
 	assert.Equal(t, "test-agent", entry.Attrs["user_agent"])
 	assert.Contains(t, entry.Attrs["remote_addr"], "127.0.0.1")
 	assert.Contains(t, entry.Attrs, "duration")
+}
+
+func TestAccessLoggerPanickingHandlerStillLogged(t *testing.T) {
+	log, logs := logtest.New()
+
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("handler exploded")
+	})
+
+	require.Panics(t, func() {
+		AccessLogger(log)(handler).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ping", http.NoBody))
+	}, "the panic must keep unwinding to Recoverer")
+
+	require.Len(t, logs.All(), 1, "the access line must be emitted despite the panic")
+	entry := logs.All()[0]
+	assert.Equal(t, slog.LevelError, entry.Level)
+	assert.Equal(t, true, entry.Attrs["panicked"])
 }

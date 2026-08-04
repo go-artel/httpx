@@ -13,6 +13,17 @@ var bufPool = sync.Pool{ //nolint:gochecknoglobals // is a buffer pool
 	},
 }
 
+// maxPooledBufCap bounds what goes back into bufPool: one huge response would
+// otherwise park its buffer in the pool forever, turning it into a per-worker
+// high-water-mark cache.
+const maxPooledBufCap = 64 << 10
+
+func putBuf(buf *bytes.Buffer) {
+	if buf.Cap() <= maxPooledBufCap {
+		bufPool.Put(buf)
+	}
+}
+
 type bodyBuffer struct {
 	mu sync.Mutex
 
