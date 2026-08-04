@@ -27,7 +27,9 @@ func Logger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) http.Roun
 // (headers are still logged), -1 logs it in full, a positive value truncates
 // the logged body to maxBodySize bytes, and any other negative value behaves
 // like 0. At most maxBodySize+1 bytes of the body are read into memory (all of
-// it for -1) and the body is restored for the actual exchange.
+// it for -1) and the body is restored for the actual exchange. With -1 the
+// entire request body is buffered in memory before the request is sent; avoid
+// it for unbounded upload bodies.
 func RequestLogger(maxBodySize int, log *slog.Logger) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		fn := func(req *http.Request) (*http.Response, error) {

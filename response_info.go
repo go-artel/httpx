@@ -16,7 +16,10 @@ type ResponseInfo struct {
 	StatusCode int               `json:"status_code"`
 	Header     map[string]string `json:"header"`
 
-	// bytes will be converted to string in MarshalJSON and back in UnmarshalJSON
+	// Body is a human-readable capture of the response body, serialized as a
+	// JSON string. Invalid UTF-8 (binary bodies) is replaced with U+FFFD
+	// during marshalling, so the round-trip is lossy for binary payloads —
+	// readability of the logs is chosen over fidelity here.
 	Body []byte `json:"body"`
 }
 
