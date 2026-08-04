@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/go-artel/httpx"
 )
 
 // Timeout function wraps an existing http.RoundTripper and adds timeout to it.
@@ -12,9 +14,18 @@ import (
 // the request context is cancelled once timeout elapses, and the timer is
 // released when the caller closes the response body. The middleware itself
 // never closes the body.
+//
+// Protocol-upgrade (e.g. WebSocket) requests pass through with no timeout at
+// all: cancelling the context would tear down the live connection, and a
+// handshake-only timeout cannot be expressed through it — use
+// http.Transport.ResponseHeaderTimeout for that.
 func Timeout(timeout time.Duration) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		fn := func(req *http.Request) (*http.Response, error) {
+			if httpx.IsUpgradeRequest(req) {
+				return next.RoundTrip(req)
+			}
+
 			ctx, cancel := context.WithTimeout(req.Context(), timeout)
 
 			resp, err := next.RoundTrip(req.WithContext(ctx))

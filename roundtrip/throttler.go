@@ -9,6 +9,10 @@ import (
 
 // Throttler function creates a middleware function that limits the number of concurrent requests
 // to the provided limit. If limit is less than or equal to 0, the middleware allows all requests.
+//
+// The slot is released when response headers arrive, not when the body is
+// consumed: the limit bounds concurrent header exchanges, while body
+// streaming continues past it.
 func Throttler(limit int64) func(next http.RoundTripper) http.RoundTripper {
 	if limit <= 0 {
 		return func(next http.RoundTripper) http.RoundTripper { return next }

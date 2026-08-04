@@ -135,3 +135,22 @@ func (b *readWriteCloserBody) Close() error {
 
 	return nil
 }
+
+func TestTimeoutSkipsUpgradeRequests(t *testing.T) {
+	var hasDeadline bool
+	rt := Func(func(r *http.Request) (*http.Response, error) {
+		_, hasDeadline = r.Context().Deadline()
+		return &http.Response{StatusCode: http.StatusSwitchingProtocols, Body: http.NoBody}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+	require.NoError(t, err)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+
+	resp, err := Timeout(10 * time.Millisecond)(rt).RoundTrip(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.False(t, hasDeadline, "an upgrade request must not get a deadline that would kill the live connection")
+}
