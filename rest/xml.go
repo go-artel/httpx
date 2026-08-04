@@ -33,8 +33,14 @@ func RenderXML(w http.ResponseWriter, data any) {
 //
 // The function sets the Content-Type header to "application/xml; charset=utf-8".
 // If encoding the provided data fails, the function sends an internal
-// server error using http.Error.
+// server error using http.Error. For statuses that must not carry a body
+// (1xx, 204, 304) only the status is written and data is ignored.
 func RenderXMLWithStatus(w http.ResponseWriter, status int, data any) {
+	if !bodyAllowedForStatus(status) {
+		w.WriteHeader(status)
+		return
+	}
+
 	buf := &bytes.Buffer{}
 	_, _ = buf.WriteString(xml.Header)
 

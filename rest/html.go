@@ -10,8 +10,14 @@ func RenderHTML(w http.ResponseWriter, html []byte) {
 }
 
 // RenderHTMLWithStatus writes the given HTML content to the response with Content-Type "text/html; charset=utf-8".
-// The status code is set to the provided value.
+// The status code is set to the provided value. For statuses that must not
+// carry a body (1xx, 204, 304) only the status is written and html is ignored.
 func RenderHTMLWithStatus(w http.ResponseWriter, status int, html []byte) {
+	if !bodyAllowedForStatus(status) {
+		w.WriteHeader(status)
+		return
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 

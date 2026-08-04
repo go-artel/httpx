@@ -142,3 +142,12 @@ func TestBindJSON(t *testing.T) {
 		assert.EqualError(t, BindJSON(req, &reqObj, validate), "some error")
 	})
 }
+
+func TestRenderJSONWithStatusBodilessStatus(t *testing.T) {
+	rec := httptest.NewRecorder()
+	RenderJSONWithStatus(rec, http.StatusNoContent, JSON{"must": "not appear"})
+
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	assert.Empty(t, rec.Body.String(), "204 must not carry a body")
+	assert.Empty(t, rec.Header().Get("Content-Type"))
+}

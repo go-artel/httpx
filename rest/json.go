@@ -39,8 +39,14 @@ func RenderJSON(w http.ResponseWriter, data any) {
 //
 // The function sets the Content-Type header to "application/json; charset=utf-8".
 // If encoding the provided data fails, the function sends an internal
-// server error using http.Error.
+// server error using http.Error. For statuses that must not carry a body
+// (1xx, 204, 304) only the status is written and data is ignored.
 func RenderJSONWithStatus(w http.ResponseWriter, status int, data any) {
+	if !bodyAllowedForStatus(status) {
+		w.WriteHeader(status)
+		return
+	}
+
 	buf := &bytes.Buffer{}
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(true)
@@ -53,6 +59,21 @@ func RenderJSONWithStatus(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes()) //nolint:errcheck,lll // no way to handle error here. No need to handle if we use middleware.WriteErrorLogger
+}
+
+// bodyAllowedForStatus mirrors net/http: 1xx, 204 and 304 responses must not
+// carry a body.
+func bodyAllowedForStatus(status int) bool {
+	switch {
+	case status >= 100 && status <= 199:
+		return false
+	case status == http.StatusNoContent:
+		return false
+	case status == http.StatusNotModified:
+		return false
+	}
+
+	return true
 }
 
 // RenderJSONFromBytes sends binary data as JSON to the provided http.ResponseWriter.
