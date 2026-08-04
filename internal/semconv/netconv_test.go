@@ -95,3 +95,17 @@ func TestNetProtocol(t *testing.T) {
 		assert.Equal(t, want.version, version, proto)
 	}
 }
+
+func TestSplitHostPortBareIPv6(t *testing.T) {
+	// middleware.RealIP writes a bare (unbracketed) IPv6 literal into
+	// RemoteAddr; it must survive as the host instead of vanishing
+	host, port := splitHostPort("2001:db8::1")
+	assert.Equal(t, "2001:db8::1", host)
+	assert.Equal(t, -1, port)
+}
+
+func TestServerClientIPValidates(t *testing.T) {
+	assert.Equal(t, "1.2.3.4", serverClientIP("1.2.3.4 , 5.6.7.8"), "the first entry must be trimmed")
+	assert.Empty(t, serverClientIP("unknown"), "junk entries must not become client.address")
+	assert.Empty(t, serverClientIP("for=1.2.3.4"), "RFC 7239 fragments must not become client.address")
+}

@@ -243,3 +243,24 @@ func TestIsErrorStatusCode(t *testing.T) {
 	assert.True(t, isErrorStatusCode(400))
 	assert.True(t, isErrorStatusCode(599))
 }
+
+func TestClientResponseAttrsZeroStatus(t *testing.T) {
+	// a synthesized response (mock/cache tripper) with no status must not be
+	// marked as an error of type "0"
+	assert.Empty(t, ClientResponseAttrs(&http.Response{}))
+}
+
+func TestClientRequestAttrsHostFallback(t *testing.T) {
+	// Go never stores the Host header in req.Header — the fallback must read
+	// req.Host
+	req := &http.Request{
+		Method: http.MethodGet,
+		Host:   "fallback.example.com:8080",
+		URL:    &url.URL{Scheme: "http", Path: "/resource"},
+		Proto:  "HTTP/1.1",
+	}
+
+	attrs := ClientRequestAttrs(req)
+	assert.Contains(t, attrs, attribute.String("server.address", "fallback.example.com"))
+	assert.Contains(t, attrs, attribute.Int("server.port", 8080))
+}

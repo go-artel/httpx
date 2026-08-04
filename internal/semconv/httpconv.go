@@ -106,9 +106,11 @@ func ClientRequestAttrs(req *http.Request) []attribute.KeyValue {
 		urlHost = req.URL.Host
 	}
 
+	// req.Host, not req.Header.Get("Host"): Go never stores the Host header in
+	// req.Header, so the latter is always empty
 	var host string
 	var port int
-	for _, hostport := range []string{urlHost, req.Header.Get("Host")} {
+	for _, hostport := range []string{urlHost, req.Host} {
 		host, port = splitHostPort(hostport)
 		if host != "" || port > 0 {
 			break
@@ -156,7 +158,9 @@ func ClientResponseAttrs(resp *http.Response) []attribute.KeyValue {
 		attrs = append(attrs, otelsemconv.HTTPResponseStatusCode(resp.StatusCode))
 	}
 
-	if isErrorStatusCode(resp.StatusCode) {
+	// a synthesized response (mock/cache tripper) may carry no status at all;
+	// don't mark it as an error of type "0"
+	if resp.StatusCode > 0 && isErrorStatusCode(resp.StatusCode) {
 		attrs = append(attrs, otelsemconv.ErrorTypeKey.String(strconv.Itoa(resp.StatusCode)))
 	}
 

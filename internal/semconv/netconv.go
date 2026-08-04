@@ -35,6 +35,12 @@ func splitHostPort(hostport string) (host string, port int) {
 
 	host, pStr, err := net.SplitHostPort(hostport)
 	if err != nil {
+		// a bare (unbracketed) IPv6 literal — e.g. what middleware.RealIP puts
+		// into RemoteAddr — fails SplitHostPort but is a valid portless host
+		if ip := net.ParseIP(hostport); ip != nil {
+			return hostport, port
+		}
+
 		return host, port
 	}
 
@@ -65,9 +71,16 @@ func requiredHTTPPort(https bool, port int) int {
 }
 
 // serverClientIP returns the first address of an X-Forwarded-For header value.
+// The entry is trimmed and validated so junk values ("unknown", RFC 7239
+// fragments) don't end up as client.address.
 func serverClientIP(xForwardedFor string) string {
 	if idx := strings.IndexByte(xForwardedFor, ','); idx >= 0 {
 		xForwardedFor = xForwardedFor[:idx]
+	}
+
+	xForwardedFor = strings.TrimSpace(xForwardedFor)
+	if net.ParseIP(xForwardedFor) == nil {
+		return ""
 	}
 
 	return xForwardedFor
