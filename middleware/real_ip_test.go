@@ -42,3 +42,21 @@ func TestRealIP(t *testing.T) {
 		require.NoError(t, resp.Body.Close())
 	})
 }
+
+func TestRealIPFromHeaders(t *testing.T) {
+	var seenRemoteAddr string
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seenRemoteAddr = r.RemoteAddr
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	req.RemoteAddr = "10.0.0.1:1234"
+	// a spoofed header that is NOT in the trusted list must be ignored even
+	// though the default priority would prefer it
+	req.Header.Set("CF-Connecting-IP", "6.6.6.6")
+	req.Header.Set("X-Real-IP", "203.0.113.7")
+
+	RealIPFromHeaders("X-Real-IP")(handler).ServeHTTP(httptest.NewRecorder(), req)
+
+	assert.Equal(t, "203.0.113.7", seenRemoteAddr)
+}

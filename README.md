@@ -136,7 +136,7 @@ client := &http.Client{
 | `Timeout` | Adds a timeout to the request context. |
 | `Heartbeat` | Liveness endpoint for load balancers and uptime checks. |
 | `Profiler` | Mounts `net/http/pprof` under a prefix. |
-| `RealIP` | Rewrites `RemoteAddr` from `CF-Connecting-IP` / `True-Client-IP` / `X-Real-IP` / `X-Forwarded-For`. |
+| `RealIP` | Rewrites `RemoteAddr` from `CF-Connecting-IP` / `True-Client-IP` / `X-Real-IP` / `X-Forwarded-For`. Only safe behind a trusted proxy; prefer `RealIPFromHeaders` limited to the header your proxy sets. |
 | `NoCache` | Sets response headers that prevent client and proxy caching. |
 | `SetHeader` | Sets a static response header. |
 | `GracefulConnectionUpgrader` | Graceful shutdown for upgraded (WebSocket) connections: on context cancel, waits for them to finish. |

@@ -237,3 +237,14 @@ func testHTTPRequest(t *testing.T, body io.Reader) *http.Request {
 
 	return req
 }
+
+func TestExtractRealIPExplicitHeaders(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+	// a spoofed header outside the trusted list must be ignored even though
+	// the default priority would prefer it
+	req.Header.Set("CF-Connecting-IP", "6.6.6.6")
+	req.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.1")
+
+	assert.Equal(t, "203.0.113.7", ExtractRealIP(req, "X-Forwarded-For"))
+	assert.Empty(t, ExtractRealIP(req, "X-Real-IP"), "absent trusted header yields no IP")
+}
