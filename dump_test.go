@@ -1,7 +1,9 @@
 package httpx
 
 import (
+	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -197,6 +199,38 @@ func TestDumpRequestRestoresBody(t *testing.T) {
 			assert.Equal(t, "my super request", string(body))
 		})
 	}
+}
+
+func TestDumpRequestMaxIntLimit(t *testing.T) {
+	req := testHTTPRequest(t, strings.NewReader("hello world"))
+
+	_, err := DumpRequest(req, math.MaxInt)
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "hello world", string(body), "an overflowing limit must not destroy the body")
+}
+
+func TestDumpRequestClosesBodyOnReadError(t *testing.T) {
+	for _, maxBodySize := range []int{8, -1} {
+		body := &countingReadCloser{r: failingReader{}}
+
+		req, err := http.NewRequest(http.MethodPost, "http://localhost", nil) //nolint:gocritic // body is set below
+		require.NoError(t, err)
+		req.Body = body
+
+		_, err = DumpRequest(req, maxBodySize)
+		require.Error(t, err)
+		assert.True(t, body.closed, "the original body must be closed when reading it fails (maxBodySize=%d)", maxBodySize)
+	}
+}
+
+// failingReader always fails to read.
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("read error")
 }
 
 // countingReadCloser tracks how many bytes were read from it and whether it was closed.

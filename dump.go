@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httputil"
 	"unsafe"
@@ -18,6 +19,8 @@ import (
 func DumpRequest(req *http.Request, maxBodySize int) ([]byte, error) {
 	dump, err := httputil.DumpRequest(req, maxBodySize == -1)
 	if err != nil {
+		closeBody(req.Body)
+
 		return nil, fmt.Errorf("dumping request: %w", err)
 	}
 
@@ -45,6 +48,8 @@ func DumpRequest(req *http.Request, maxBodySize int) ([]byte, error) {
 func DumpResponse(resp *http.Response, maxBodySize int) ([]byte, error) {
 	dump, err := httputil.DumpResponse(resp, maxBodySize == -1)
 	if err != nil {
+		closeBody(resp.Body)
+
 		return nil, fmt.Errorf("dumping response: %w", err)
 	}
 
@@ -79,6 +84,8 @@ func dumpBody(r io.ReadCloser, maxBodySize int) (io.ReadCloser, []byte, error) {
 	if maxBodySize == -1 {
 		body, err := io.ReadAll(r)
 		if err != nil {
+			_ = r.Close() //nolint:errcheck // the read error is the one worth reporting
+
 			return nil, nil, fmt.Errorf("reading body: %w", err)
 		}
 
@@ -93,8 +100,15 @@ func dumpBody(r io.ReadCloser, maxBodySize int) (io.ReadCloser, []byte, error) {
 		return io.NopCloser(bytes.NewReader(body)), bytes.Clone(body), nil
 	}
 
-	prefix, err := io.ReadAll(io.LimitReader(r, int64(maxBodySize)+1))
+	readLimit := int64(maxBodySize) + 1
+	if readLimit < 0 { // maxBodySize+1 overflowed
+		readLimit = math.MaxInt64
+	}
+
+	prefix, err := io.ReadAll(io.LimitReader(r, readLimit))
 	if err != nil {
+		_ = r.Close() //nolint:errcheck // the read error is the one worth reporting
+
 		return nil, nil, fmt.Errorf("reading body: %w", err)
 	}
 
@@ -130,12 +144,12 @@ type stitchedBody struct {
 	io.Closer
 }
 
-func s2b(s string) []byte {
-	if s == "" {
-		return nil
+// closeBody releases a body abandoned by a failed dump; nothing downstream
+// will get the chance to close it.
+func closeBody(body io.ReadCloser) {
+	if body != nil {
+		_ = body.Close() //nolint:errcheck // the dump error is the one worth reporting
 	}
-
-	return unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // it's safe
 }
 
 func b2s(b []byte) string {
