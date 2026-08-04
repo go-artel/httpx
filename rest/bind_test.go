@@ -3,7 +3,9 @@ package rest
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,5 +55,77 @@ func TestBind(t *testing.T) {
 
 		require.NoError(t, Bind(req, &got, validate))
 		assert.Equal(t, payload{Key1: 1, Key2: "test"}, got, "the body must actually be decoded")
+	})
+}
+
+func TestBindContentTypeParsing(t *testing.T) {
+	type payload struct {
+		Amount int `json:"amount" xml:"amount"`
+	}
+
+	t.Run("media type parameter cannot smuggle another type", func(t *testing.T) {
+		// multipart/form-data is CORS-safelisted: treating it as JSON because a
+		// parameter merely contains "application/json" enables cross-site JSON
+		// submission
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":42}`))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=application/json")
+
+		var p payload
+		require.ErrorContains(t, Bind(r, &p), "unsupported content type")
+	})
+
+	t.Run("charset parameter is accepted", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":42}`))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/json; charset=utf-8")
+
+		var p payload
+		require.NoError(t, Bind(r, &p))
+		assert.Equal(t, 42, p.Amount)
+	})
+
+	t.Run("text/xml is supported", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(`<payload><amount>42</amount></payload>`))
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "text/xml")
+
+		var p payload
+		require.NoError(t, Bind(r, &p))
+		assert.Equal(t, 42, p.Amount)
+	})
+
+	t.Run("missing content type is rejected", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":42}`))
+		require.NoError(t, err)
+
+		var p payload
+		require.ErrorContains(t, Bind(r, &p), "unsupported content type")
+	})
+}
+
+func TestBindEmptyBody(t *testing.T) {
+	type payload struct {
+		Amount int `json:"amount" xml:"amount"`
+	}
+
+	t.Run("nil body does not panic", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "http://localhost/", nil) //nolint:gocritic // nil body is the point
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/json")
+
+		var p payload
+		require.ErrorContains(t, Bind(r, &p), "empty request body")
+	})
+
+	t.Run("empty body yields a meaningful error", func(t *testing.T) {
+		r, err := http.NewRequest(http.MethodPost, "/", http.NoBody)
+		require.NoError(t, err)
+		r.Header.Set("Content-Type", "application/json")
+
+		var p payload
+		bindErr := Bind(r, &p)
+		require.ErrorContains(t, bindErr, "empty request body")
+		require.ErrorIs(t, bindErr, io.EOF)
 	})
 }

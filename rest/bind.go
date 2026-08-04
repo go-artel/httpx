@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
-	"strings"
 )
 
 // Validate is a function that validates an object.
@@ -24,17 +26,21 @@ type Validate func(ctx context.Context, obj any) error
 //
 // The function supports the following content types:
 //   - application/json
-//   - application/xml
+//   - application/xml, text/xml
 //
-// If the request has an unsupported content type, the function
-// returns an error.
+// The media type is parsed from the Content-Type header and matched exactly;
+// a request with a missing, malformed or unsupported content type is rejected
+// with an error.
 func Bind(r *http.Request, obj any, validates ...Validate) error {
-	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		return fmt.Errorf("unsupported content type %q: %w", r.Header.Get("Content-Type"), err)
+	}
 
-	switch {
-	case strings.Contains(ct, "application/json"):
+	switch ct {
+	case "application/json":
 		return BindJSON(r, obj, validates...)
-	case strings.Contains(ct, "application/xml"):
+	case "application/xml", "text/xml":
 		return BindXML(r, obj, validates...)
 	default:
 		return fmt.Errorf("unsupported content type: %s", r.Header.Get("Content-Type"))
@@ -49,8 +55,17 @@ func Bind(r *http.Request, obj any, validates ...Validate) error {
 // the error from the failed validation.
 //
 // If decoding the XML fails, the function returns the decode error.
+// A nil or empty body is reported as an "empty request body" error.
 func BindXML(r *http.Request, obj any, validates ...Validate) error {
+	if r.Body == nil {
+		return errors.New("empty request body")
+	}
+
 	if err := xml.NewDecoder(r.Body).Decode(obj); err != nil {
+		if errors.Is(err, io.EOF) {
+			return fmt.Errorf("empty request body: %w", err)
+		}
+
 		return err
 	}
 
@@ -71,8 +86,17 @@ func BindXML(r *http.Request, obj any, validates ...Validate) error {
 // the error from the failed validation.
 //
 // If decoding the JSON fails, the function returns the decode error.
+// A nil or empty body is reported as an "empty request body" error.
 func BindJSON(r *http.Request, obj any, validates ...Validate) error {
+	if r.Body == nil {
+		return errors.New("empty request body")
+	}
+
 	if err := json.NewDecoder(r.Body).Decode(obj); err != nil {
+		if errors.Is(err, io.EOF) {
+			return fmt.Errorf("empty request body: %w", err)
+		}
+
 		return err
 	}
 

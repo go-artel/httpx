@@ -162,7 +162,8 @@ client := &http.Client{
 ## `rest` — binding and rendering
 
 Binding decodes a request body into a struct and runs optional validation
-functions. `Bind` dispatches on `Content-Type` (JSON or XML); `BindJSON` and
+functions. `Bind` dispatches on the parsed `Content-Type` media type
+(`application/json`, `application/xml`, `text/xml`); `BindJSON` and
 `BindXML` decode directly:
 
 ```go
@@ -178,8 +179,9 @@ func handle(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-Rendering sets the `Content-Type` header and the status code, then encodes the
-payload: `RenderJSON`, `RenderJSONWithStatus`, `RenderJSONFromBytes`,
+Rendering encodes the payload and sets the `Content-Type` header; the
+`*WithStatus` variants also set a status code (the rest rely on net/http's
+implicit 200): `RenderJSON`, `RenderJSONWithStatus`, `RenderJSONFromBytes`,
 `RenderJSONWithHTML` (keeps HTML characters unescaped), and the `RenderXML*` /
 `RenderHTML*` counterparts.
 
