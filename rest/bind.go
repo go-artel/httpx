@@ -142,8 +142,15 @@ func BindJSON(r *http.Request, obj any, validates ...Validate) error {
 		return err
 	}
 
-	if dec.More() {
-		return errors.New("trailing data after JSON body")
+	// dec.More() is built for iterating containers: a stray "}" or "]" makes
+	// it report "no more" without looking behind it. Token reads the next
+	// value and only a clean EOF proves the body held exactly one
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("trailing data after JSON body")
+		}
+
+		return fmt.Errorf("trailing data after JSON body: %w", err)
 	}
 
 	for _, validate := range validates {

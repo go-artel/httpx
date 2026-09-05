@@ -153,6 +153,34 @@ func TestBindTrailingData(t *testing.T) {
 		require.ErrorContains(t, Bind(r, &p), "trailing data")
 	})
 
+	t.Run("JSON trailing brackets are rejected", func(t *testing.T) {
+		for _, body := range []string{
+			`{"amount":1}}`,
+			`{"amount":1}]`,
+			`{"amount":1}}{"amount":9999}`,
+			`{"amount":1}]garbage`,
+			`{"amount":1}}}}}garbage`,
+		} {
+			r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			require.NoError(t, err)
+			r.Header.Set("Content-Type", "application/json")
+
+			var p payload
+			require.ErrorContains(t, Bind(r, &p), "trailing data", "body: %s", body)
+		}
+	})
+
+	t.Run("JSON scalar and array roots are fine", func(t *testing.T) {
+		for _, body := range []string{`[1]`, `"s"`, `1`} {
+			r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			require.NoError(t, err)
+			r.Header.Set("Content-Type", "application/json")
+
+			var v any
+			require.NoError(t, Bind(r, &v), "body: %s", body)
+		}
+	})
+
 	t.Run("JSON trailing whitespace is fine", func(t *testing.T) {
 		r, err := http.NewRequest(http.MethodPost, "/", strings.NewReader("{\"amount\":1}\n\t "))
 		require.NoError(t, err)
