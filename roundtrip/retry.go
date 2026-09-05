@@ -30,7 +30,8 @@ type (
 // Retries sets the max number of retries. Negative values are treated as 0 (no retries).
 func Retries(value int) RetryOption {
 	return func(cfg *retryConfig) {
-		cfg.maxRetries = max(value, 0)
+		// maxRetries+1 attempts must not overflow
+		cfg.maxRetries = min(max(value, 0), math.MaxInt-1)
 	}
 }
 
@@ -42,6 +43,7 @@ func RetryWaitTime(value time.Duration) RetryOption {
 }
 
 // RetryMaxWaitTime sets the max wait time to sleep between requests.
+// A non-positive value removes the cap.
 func RetryMaxWaitTime(value time.Duration) RetryOption {
 	return func(cfg *retryConfig) {
 		cfg.maxWaitTime = value
@@ -211,11 +213,14 @@ func drainBody(body io.ReadCloser) {
 // http://www.awsarchitectureblog.com/2015/03/backoff.html
 func jitterBackoff(minDuration, maxDuration time.Duration, attempt int) time.Duration {
 	base := float64(minDuration)
-	capLevel := float64(maxDuration)
 
 	// attempt+1: with 2^0 the very first draw lands in [min/2, min) and the
 	// floor below collapses it to exactly minDuration — no jitter at all
-	temp := math.Min(capLevel, base*math.Exp2(float64(attempt+1)))
+	temp := base * math.Exp2(float64(attempt+1))
+	if maxDuration > 0 {
+		temp = math.Min(float64(maxDuration), temp)
+	}
+
 	ri := time.Duration(temp / 2)
 	result := max(randDuration(ri), minDuration)
 

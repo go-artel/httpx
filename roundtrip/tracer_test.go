@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -227,4 +228,32 @@ func traceFields(ctx context.Context) []slog.Attr {
 		slog.String("trace_id", sc.TraceID().String()),
 		slog.String("span_id", sc.SpanID().String()),
 	}
+}
+
+func TestTracerNilHeader(t *testing.T) {
+	tracerProvider := sdktrace.NewTracerProvider(
+		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+		sdktrace.WithSyncer(tracetest.NewNoopExporter()),
+	)
+	defer tracerProvider.Shutdown(t.Context())
+
+	var got http.Header
+	next := Func(func(req *http.Request) (*http.Response, error) {
+		got = req.Header
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+
+	u, err := url.Parse("http://example.com/")
+	require.NoError(t, err)
+
+	// a hand-built request: http.Client fills Header in, direct RoundTrip
+	// callers do not, and the propagator must not panic on the nil map
+	req := (&http.Request{Method: http.MethodGet, URL: u, Host: u.Host}).WithContext(t.Context())
+
+	rt := Tracer(WithTracerProvider(tracerProvider), WithPropagators(propagation.TraceContext{}))(next)
+	resp, err := rt.RoundTrip(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	assert.NotEmpty(t, got.Get("traceparent"))
 }

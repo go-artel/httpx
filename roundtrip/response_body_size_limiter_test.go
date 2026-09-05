@@ -32,6 +32,25 @@ func TestRespBodySizeLimiterMaxInt(t *testing.T) {
 	assert.Equal(t, "payload", string(body), "MaxInt limit must not swallow the body")
 }
 
+func TestRespBodySizeLimiterHead(t *testing.T) {
+	rt := Func(func(*http.Request) (*http.Response, error) {
+		// what net/http builds for HEAD: the GET's Content-Length, no body;
+		// wrapped by an inner middleware so it is no longer http.NoBody itself
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			Body:          io.NopCloser(http.NoBody),
+			ContentLength: 5000,
+		}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodHead, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+
+	resp, err := ResponseBodySizeLimiter(100)(rt).RoundTrip(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+}
+
 func TestRespBodySizeLimiter(t *testing.T) {
 	t.Run("no limit applied when limit is 0", func(t *testing.T) {
 		rt := Func(func(r *http.Request) (*http.Response, error) {

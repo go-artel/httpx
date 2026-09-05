@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -478,6 +479,38 @@ func TestJitterBackoffFirstRetryHasJitter(t *testing.T) {
 	}
 
 	assert.Greater(t, len(seen), 1, "the first retry must not always wait exactly minDuration — that is a thundering herd")
+}
+
+func TestJitterBackoffNoCapGrows(t *testing.T) {
+	for _, maxWait := range []time.Duration{0, -1} {
+		seen := make(map[time.Duration]struct{})
+		var last time.Duration
+		for attempt := range 4 {
+			got := jitterBackoff(50*time.Millisecond, maxWait, attempt)
+			seen[got] = struct{}{}
+			assert.GreaterOrEqual(t, got, 50*time.Millisecond)
+			last = got
+		}
+
+		assert.Greater(t, last, 100*time.Millisecond, "max=%d must mean no cap, not a constant minDuration", maxWait)
+		assert.Greater(t, len(seen), 1, "max=%d must keep the jitter", maxWait)
+	}
+}
+
+func TestRetryMaxIntRetries(t *testing.T) {
+	calls := 0
+	next := Func(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com", http.NoBody)
+	require.NoError(t, err)
+
+	resp, err := Retry(Retries(math.MaxInt))(next).RoundTrip(req)
+	require.NoError(t, err)
+	require.NotNil(t, resp, "maxRetries+1 overflowed and the loop never ran")
+	assert.Equal(t, 1, calls)
 }
 
 func TestJitterBackoffHonorsMaxBelowMin(t *testing.T) {

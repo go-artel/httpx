@@ -29,7 +29,11 @@ func ResponseBodySizeLimiter(limit int) func(http.RoundTripper) http.RoundTrippe
 				return resp, err
 			}
 
-			if limit < 0 || resp.Body == nil || resp.Body == http.NoBody || httpx.IsUpgradeRequest(req) {
+			// for HEAD net/http reports the Content-Length a GET would return
+			// while the body is empty; an inner middleware may have wrapped
+			// http.NoBody, so the method has to be checked explicitly
+			if limit < 0 || req.Method == http.MethodHead || resp.Body == nil || resp.Body == http.NoBody ||
+				httpx.IsUpgradeRequest(req) {
 				return resp, nil
 			}
 

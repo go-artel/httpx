@@ -86,6 +86,11 @@ func Tracer(opts ...TracerOption) func(http.RoundTripper) http.RoundTripper {
 			ctx := req.Context()
 			ctx, span := tracer.Start(ctx, cfg.spanNameFormatter(req), spanOpts...)
 			req = req.Clone(ctx) // According to RoundTripper spec, we shouldn't modify the origin request.
+
+			// hand-built requests reach RoundTrip with a nil Header map
+			if req.Header == nil {
+				req.Header = make(http.Header)
+			}
 			span.SetAttributes(semconv.ClientRequestAttrs(req)...)
 			cfg.propagators.Inject(ctx, propagation.HeaderCarrier(req.Header))
 
