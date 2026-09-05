@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-artel/httpx"
+	"github.com/go-artel/httpx/internal/semconv"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -94,7 +95,7 @@ func Meter(meterProvider metric.MeterProvider, routeName string) func(http.Handl
 
 				attrs := []attribute.KeyValue{
 					handlerAttr,
-					attribute.String("method", r.Method),
+					attribute.String("method", semconv.Method(r.Method)),
 					attribute.String("code", strconv.Itoa(wrw.Status())),
 				}
 

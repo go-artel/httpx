@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"net/http"
 	"sync"
 )
 
@@ -17,6 +18,14 @@ var bufPool = sync.Pool{ //nolint:gochecknoglobals // is a buffer pool
 // otherwise park its buffer in the pool forever, turning it into a per-worker
 // high-water-mark cache.
 const maxPooledBufCap = 64 << 10
+
+// dropEntityHeaders removes headers the handler set for the body it never
+// wrote; an error status sent with a stale Content-Length truncates the
+// response and forces net/http to close the connection.
+func dropEntityHeaders(h http.Header) {
+	h.Del("Content-Length")
+	h.Del("Content-Encoding")
+}
 
 func putBuf(buf *bytes.Buffer) {
 	if buf.Cap() <= maxPooledBufCap {

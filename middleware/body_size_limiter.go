@@ -13,9 +13,13 @@ import (
 // BodySizeLimiter middleware rejects requests whose body exceeds limit bytes
 // with StatusRequestEntityTooLarge (413). The body is buffered in memory (up to
 // limit+1 bytes) to verify its actual size; body read failures are reported as
-// StatusServiceUnavailable (503).
+// StatusServiceUnavailable (503). A negative limit disables the check.
 func BodySizeLimiter(limit int64, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
+		if limit < 0 {
+			return h
+		}
+
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
 

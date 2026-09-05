@@ -33,6 +33,7 @@ func Timeout(timeout time.Duration) func(next http.Handler) http.Handler {
 				cancel()
 
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) && !ww.Written() {
+					dropEntityHeaders(ww.Header())
 					ww.WriteHeader(http.StatusGatewayTimeout)
 				}
 			}()

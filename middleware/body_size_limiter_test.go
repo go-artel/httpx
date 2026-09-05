@@ -39,6 +39,38 @@ func TestSizeLimitMaxInt64(t *testing.T) {
 	assert.Equal(t, "payload", string(body), "MaxInt64 limit must not swallow the body")
 }
 
+func TestSizeLimitNegativeDisables(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err, "body read failed")
+		_, err = w.Write(body)
+		assert.NoError(t, err, "body write failed")
+	})
+
+	ts := httptest.NewServer(BodySizeLimiter(-1, slog.New(slog.DiscardHandler))(handler))
+	defer ts.Close()
+
+	t.Run("bodiless GET", func(t *testing.T) {
+		resp, err := http.Get(ts.URL)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
+
+	t.Run("POST with body", func(t *testing.T) {
+		resp, err := http.Post(ts.URL, "text/plain", strings.NewReader("payload"))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "payload", string(body))
+	})
+}
+
 func TestSizeLimit(t *testing.T) {
 	tbl := []struct {
 		method string

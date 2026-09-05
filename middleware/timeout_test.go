@@ -1,12 +1,14 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTimeout(t *testing.T) {
@@ -19,6 +21,25 @@ func TestTimeout(t *testing.T) {
 		Timeout(10*time.Millisecond)(handler).ServeHTTP(counter, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
 
 		assert.Equal(t, []int{http.StatusGatewayTimeout}, counter.calls)
+	})
+
+	t.Run("drops stale Content-Length before writing 504", func(t *testing.T) {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			<-r.Context().Done()
+		})
+
+		ts := httptest.NewServer(Timeout(10 * time.Millisecond)(handler))
+		defer ts.Close()
+
+		resp, err := http.Get(ts.URL)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		assert.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
+
+		_, err = io.ReadAll(resp.Body)
+		require.NoError(t, err, "a stale Content-Length makes the client read hit unexpected EOF")
 	})
 
 	t.Run("fast handler passes through", func(t *testing.T) {

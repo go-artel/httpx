@@ -428,3 +428,45 @@ func TestMeter(t *testing.T) {
 		}
 	})
 }
+
+func TestMeterNormalizesMethod(t *testing.T) {
+	rdr := sdkmetric.NewManualReader()
+	mt := sdkmetric.NewMeterProvider(sdkmetric.WithReader(rdr))
+	defer mt.Shutdown(t.Context())
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	ts := httptest.NewServer(Meter(mt, "handler_name")(handler))
+	defer ts.Close()
+
+	for _, method := range []string{"BOGUS", "ANOTHER", "get"} {
+		req, err := http.NewRequestWithContext(t.Context(), method, ts.URL, http.NoBody)
+		require.NoError(t, err)
+
+		resp, err := ts.Client().Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+	}
+
+	rm := metricdata.ResourceMetrics{}
+	require.NoError(t, rdr.Collect(t.Context(), &rm))
+	require.Len(t, rm.ScopeMetrics, 1)
+
+	var methods []string
+	for _, m := range rm.ScopeMetrics[0].Metrics {
+		hist, ok := m.Data.(metricdata.Histogram[float64])
+		if !ok {
+			continue
+		}
+		for _, dp := range hist.DataPoints {
+			v, _ := dp.Attributes.Value("method")
+			methods = append(methods, v.AsString())
+		}
+	}
+
+	// invented methods collapse into one series so they cannot exhaust the
+	// SDK cardinality limit; the standard one is canonicalised
+	assert.ElementsMatch(t, []string{"_OTHER", "GET"}, methods)
+}

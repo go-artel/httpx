@@ -212,6 +212,11 @@ func TestClientStatus(t *testing.T) {
 }
 
 func TestMethodAttrs(t *testing.T) {
+	assert.Equal(t, "GET", Method("GET"))
+	assert.Equal(t, "POST", Method("post"))
+	assert.Equal(t, "_OTHER", Method("weird"))
+	assert.Equal(t, "_OTHER", Method(""))
+
 	m, o := methodAttrs("GET")
 	assert.Equal(t, attribute.String("http.request.method", "GET"), m)
 	assert.Equal(t, attribute.KeyValue{}, o)

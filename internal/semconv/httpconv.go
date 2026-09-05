@@ -193,6 +193,15 @@ var methodLookup = map[string]attribute.KeyValue{ //nolint:gochecknoglobals // r
 	http.MethodTrace:   otelsemconv.HTTPRequestMethodTrace,
 }
 
+// Method returns the canonical HTTP request method name for method: the
+// upper-case standard method when method is one (case-insensitively), or
+// "_OTHER" otherwise, so client-chosen methods cannot inflate cardinality.
+func Method(method string) string {
+	attr, _ := methodAttrs(method)
+
+	return attr.Value.AsString()
+}
+
 // methodAttrs returns the http.request.method attribute for method plus the
 // http.request.method.original attribute when method is non-standard (a zero
 // KeyValue otherwise).

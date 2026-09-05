@@ -47,6 +47,7 @@ func Recoverer(log *slog.Logger) func(http.Handler) http.Handler {
 					)
 
 					if !ww.Written() && !httpx.IsUpgradeRequest(r) {
+						dropEntityHeaders(ww.Header())
 						ww.WriteHeader(http.StatusInternalServerError)
 					}
 				}

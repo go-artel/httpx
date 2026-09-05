@@ -49,6 +49,28 @@ func TestRecoverer(t *testing.T) {
 		assert.Equal(t, "blah blah", string(b))
 	})
 
+	t.Run("drops stale Content-Length before writing 500", func(t *testing.T) {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			w.Header().Set("Content-Encoding", "gzip")
+			panic("before body")
+		})
+
+		log, _ := logtest.New()
+		ts := httptest.NewServer(Recoverer(log)(handler))
+		defer ts.Close()
+
+		resp, err := http.Get(ts.URL)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		assert.Empty(t, resp.Header.Get("Content-Encoding"))
+
+		_, err = io.ReadAll(resp.Body)
+		require.NoError(t, err, "a stale Content-Length makes the client read hit unexpected EOF")
+	})
+
 	t.Run("does not write 500 over an already written response", func(t *testing.T) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
