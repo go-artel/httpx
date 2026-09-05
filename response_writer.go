@@ -106,6 +106,13 @@ type basicWriter struct {
 }
 
 func (b *basicWriter) WriteHeader(code int) {
+	// 1xx (except 101) is informational: net/http sends the interim line and
+	// still expects the final status, so it must not latch the wrapper
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		b.ResponseWriter.WriteHeader(code)
+		return
+	}
+
 	if !b.wroteHeader {
 		b.code = code
 		b.wroteHeader = true

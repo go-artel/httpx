@@ -67,12 +67,10 @@ func (m *MIMEMatcher) Matches(mimeType string) bool {
 	mimeType, _, _ = strings.Cut(mimeType, ";")
 	mimeType = strings.TrimSpace(strings.ToLower(mimeType))
 
-	parts := strings.SplitN(mimeType, "/", 2)
-	if len(parts) != 2 {
+	typeMain, typeSub, ok := strings.Cut(mimeType, "/")
+	if !ok || typeMain == "" || typeSub == "" {
 		return false
 	}
-
-	typeMain, typeSub := parts[0], parts[1]
 
 	for _, pattern := range m.patterns {
 		// */* matches everything

@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
 	"strings"
 	"testing"
 
@@ -37,6 +39,54 @@ func TestWrapResponseWriterWriteHeader(t *testing.T) {
 	// subsequent calls must not override the already written status
 	w.WriteHeader(http.StatusInternalServerError)
 	assert.Equal(t, http.StatusNoContent, w.Status())
+}
+
+func TestWrapResponseWriterInformationalStatus(t *testing.T) {
+	// httptest.ResponseRecorder does not model interim responses, so a real
+	// server is needed to observe both the 1xx line and the final status
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ww := NewWrapResponseWriter(w, r.ProtoMajor)
+		ww.Header().Add("Link", "</style.css>; rel=preload")
+		ww.WriteHeader(http.StatusEarlyHints)
+
+		assert.False(t, ww.Written())
+		assert.Equal(t, http.StatusOK, ww.Status())
+
+		ww.WriteHeader(http.StatusNotFound)
+		_, _ = ww.Write([]byte("nope"))
+
+		assert.True(t, ww.Written())
+		assert.Equal(t, http.StatusNotFound, ww.Status())
+	}))
+	defer srv.Close()
+
+	var interim []int
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+			interim = append(interim, code)
+			return nil
+		},
+	})
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, http.NoBody)
+	require.NoError(t, err)
+
+	resp, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, []int{http.StatusEarlyHints}, interim)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+func TestWrapResponseWriterSwitchingProtocolsLatches(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := NewWrapResponseWriter(rec, 1)
+
+	w.WriteHeader(http.StatusSwitchingProtocols)
+
+	assert.True(t, w.Written())
+	assert.Equal(t, http.StatusSwitchingProtocols, w.Status())
 }
 
 func TestWrapResponseWriterWrite(t *testing.T) {

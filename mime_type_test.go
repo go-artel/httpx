@@ -304,6 +304,24 @@ func TestMIMEMatcher_Matches(t *testing.T) {
 			wantMatch: false,
 		},
 		{
+			name:      "empty main type",
+			patterns:  []string{"*/json"},
+			mimeType:  "/json",
+			wantMatch: false,
+		},
+		{
+			name:      "empty subtype",
+			patterns:  []string{"application/*"},
+			mimeType:  "application/",
+			wantMatch: false,
+		},
+		{
+			name:      "empty subtype with parameters",
+			patterns:  []string{"application/*"},
+			mimeType:  "application/;charset=utf-8",
+			wantMatch: false,
+		},
+		{
 			name:      "empty patterns",
 			patterns:  []string{},
 			mimeType:  "text/html",
