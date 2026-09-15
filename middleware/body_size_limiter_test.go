@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/go-artel/httpx/internal/bodybuf"
 )
 
 func TestSizeLimitMaxInt64(t *testing.T) {
@@ -132,4 +134,37 @@ func TestSizeLimitNilBody(t *testing.T) {
 		BodySizeLimiter(10, slog.New(slog.DiscardHandler))(handler).ServeHTTP(rec, req)
 	})
 	assert.True(t, called, "a nil-body request must reach the handler")
+}
+
+func TestSizeLimitBufferedBodyIsReusedDownstream(t *testing.T) {
+	t.Parallel()
+
+	var (
+		seen     []byte
+		buffered bool
+	)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body *bodybuf.Body
+		if body, buffered = r.Body.(*bodybuf.Body); buffered {
+			seen = body.Bytes()
+		}
+
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	log := slog.New(slog.DiscardHandler)
+	chain := BodySizeLimiter(1<<20, log)(RequestLogger(4, log)(RequestDumper(4, log)(handler)))
+
+	body := []byte("payload")
+	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+	r.Body = io.NopCloser(strings.NewReader(string(body)))
+	r.ContentLength = int64(len(body))
+
+	rec := httptest.NewRecorder()
+	chain.ServeHTTP(rec, r)
+
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	require.True(t, buffered, "the limiter must hand a buffered body downstream")
+	assert.Equal(t, "payload", string(seen), "logger and dumper must leave the buffered body intact")
 }

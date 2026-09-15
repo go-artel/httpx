@@ -77,7 +77,7 @@ func ExtractResponseInfo(resp *http.Response, maxBodySize int) (ResponseInfo, er
 	var res ResponseInfo
 
 	if resp.Body != nil {
-		body, bodyDump, err := dumpBody(resp.Body, maxBodySize)
+		body, bodyDump, err := dumpBody(resp.Body, resp.ContentLength, maxBodySize)
 		if err != nil {
 			return ResponseInfo{}, fmt.Errorf("failed to dump body: %w", err)
 		}

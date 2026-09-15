@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+
+	"github.com/go-artel/httpx/internal/bodybuf"
 )
 
 // RequestGetBodySetter function wraps an existing http.RoundTripper and sets GetBody function to request if needed.
@@ -98,8 +100,10 @@ func setReaderFieldBodyGetter(req *http.Request) bool {
 	return true
 }
 
+// setBufferedBodyGetter buffers the body in memory; a body already buffered
+// by another httpx round tripper is reused without copying.
 func setBufferedBodyGetter(req *http.Request) (*http.Request, error) {
-	buf, err := io.ReadAll(req.Body)
+	buf, err := bodybuf.ReadAll(req.Body, req.ContentLength, -1)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read body: %w", err)
 	}
@@ -108,10 +112,9 @@ func setBufferedBodyGetter(req *http.Request) (*http.Request, error) {
 		return nil, fmt.Errorf("failed to close body: %w", err)
 	}
 
-	req.Body = io.NopCloser(bytes.NewReader(buf))
+	req.Body = bodybuf.New(buf)
 	req.GetBody = func() (io.ReadCloser, error) {
-		r := bytes.NewReader(buf)
-		return io.NopCloser(r), nil
+		return bodybuf.New(buf), nil
 	}
 
 	return req, nil

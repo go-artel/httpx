@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"unsafe"
+
+	"github.com/go-artel/httpx/internal/bodybuf"
 )
 
 // DumpRequest dumps req in its HTTP/1.x wire representation. Headers are always
@@ -25,7 +27,7 @@ func DumpRequest(req *http.Request, maxBodySize int) ([]byte, error) {
 	}
 
 	if maxBodySize > 0 && req.Body != nil {
-		body, bodyDump, err := dumpBody(req.Body, maxBodySize)
+		body, bodyDump, err := dumpBody(req.Body, req.ContentLength, maxBodySize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to dump body: %w", err)
 		}
@@ -57,7 +59,7 @@ func DumpResponse(resp *http.Response, maxBodySize int) ([]byte, error) {
 		return dump, nil
 	}
 
-	body, bodyDump, err := dumpBody(resp.Body, maxBodySize)
+	body, bodyDump, err := dumpBody(resp.Body, resp.ContentLength, maxBodySize)
 	if err != nil {
 		return nil, fmt.Errorf("failed to dump body: %w", err)
 	}
@@ -72,17 +74,22 @@ func DumpResponse(resp *http.Response, maxBodySize int) ([]byte, error) {
 
 // dumpBody reads at most maxBodySize+1 bytes of r (all of it for -1) and returns
 // a replacement body that still yields the original data alongside the dump
-// text. http.NoBody is passed through untouched so client requests stay
-// non-chunked; closing a partially buffered replacement closes r.
-func dumpBody(r io.ReadCloser, maxBodySize int) (io.ReadCloser, []byte, error) {
-	const truncatedMsg = "... truncated ..."
-
+// text. sizeHint is the expected body length (Content-Length; non-positive
+// when unknown) and only sizes the read buffer. http.NoBody is passed through
+// untouched so client requests stay non-chunked; a body buffered earlier in
+// the chain is dumped in place without reading or copying it; closing a
+// partially buffered replacement closes r.
+func dumpBody(r io.ReadCloser, sizeHint int64, maxBodySize int) (io.ReadCloser, []byte, error) {
 	if r == nil || r == http.NoBody || maxBodySize == 0 || maxBodySize < -1 {
 		return r, nil, nil
 	}
 
+	if buffered, ok := r.(*bodybuf.Body); ok {
+		return r, dumpBuffered(buffered.Bytes(), maxBodySize), nil
+	}
+
 	if maxBodySize == -1 {
-		body, err := io.ReadAll(r)
+		body, err := bodybuf.ReadAll(r, sizeHint, -1)
 		if err != nil {
 			_ = r.Close() //nolint:errcheck // the read error is the one worth reporting
 
@@ -97,7 +104,7 @@ func dumpBody(r io.ReadCloser, maxBodySize int) (io.ReadCloser, []byte, error) {
 			return http.NoBody, nil, nil
 		}
 
-		return io.NopCloser(bytes.NewReader(body)), bytes.Clone(body), nil
+		return bodybuf.New(body), bytes.Clone(body), nil
 	}
 
 	readLimit := int64(maxBodySize) + 1
@@ -105,7 +112,7 @@ func dumpBody(r io.ReadCloser, maxBodySize int) (io.ReadCloser, []byte, error) {
 		readLimit = math.MaxInt64
 	}
 
-	prefix, err := io.ReadAll(io.LimitReader(r, readLimit))
+	prefix, err := bodybuf.ReadAll(r, sizeHint, readLimit)
 	if err != nil {
 		_ = r.Close() //nolint:errcheck // the read error is the one worth reporting
 
@@ -122,19 +129,37 @@ func dumpBody(r io.ReadCloser, maxBodySize int) (io.ReadCloser, []byte, error) {
 			return http.NoBody, nil, nil
 		}
 
-		return io.NopCloser(bytes.NewReader(prefix)), bytes.Clone(prefix), nil
+		return bodybuf.New(prefix), bytes.Clone(prefix), nil
 	}
-
-	dump := make([]byte, 0, maxBodySize+len(truncatedMsg))
-	dump = append(dump, prefix[:maxBodySize]...)
-	dump = append(dump, truncatedMsg...)
 
 	restored := stitchedBody{
 		Reader: io.MultiReader(bytes.NewReader(prefix), r),
 		Closer: r,
 	}
 
-	return restored, dump, nil
+	return restored, dumpBuffered(prefix, maxBodySize), nil
+}
+
+// dumpBuffered renders the dump text of an in-memory body: a copy of it when
+// it fits maxBodySize (-1 for any size), the first maxBodySize bytes plus a
+// truncation marker otherwise. The copy keeps the dump independent of the
+// body the caller keeps reading.
+func dumpBuffered(body []byte, maxBodySize int) []byte {
+	const truncatedMsg = "... truncated ..."
+
+	if maxBodySize == -1 || len(body) <= maxBodySize {
+		if len(body) == 0 {
+			return nil
+		}
+
+		return bytes.Clone(body)
+	}
+
+	dump := make([]byte, 0, maxBodySize+len(truncatedMsg))
+	dump = append(dump, body[:maxBodySize]...)
+	dump = append(dump, truncatedMsg...)
+
+	return dump
 }
 
 // stitchedBody replays the buffered prefix before the unread remainder of the

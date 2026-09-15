@@ -143,7 +143,7 @@ func requestBodyDump(req *http.Request, maxBodySize int) ([]byte, error) {
 			return nil, nil
 		}
 
-		restored, dump, err := dumpBody(req.Body, maxBodySize)
+		restored, dump, err := dumpBody(req.Body, req.ContentLength, maxBodySize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to dump body: %w", err)
 		}
@@ -162,7 +162,7 @@ func requestBodyDump(req *http.Request, maxBodySize int) ([]byte, error) {
 		return nil, nil
 	}
 
-	restored, dump, err := dumpBody(bodyCopy, maxBodySize)
+	restored, dump, err := dumpBody(bodyCopy, req.ContentLength, maxBodySize)
 	if err != nil {
 		return nil, fmt.Errorf("failed to dump body: %w", err)
 	}

@@ -1,7 +1,6 @@
 package roundtrip
 
 import (
-	"bytes"
 	"io"
 	"log/slog"
 	"math"
@@ -11,6 +10,8 @@ import (
 	"time"
 
 	"github.com/go-artel/slogx"
+
+	"github.com/go-artel/httpx/internal/bodybuf"
 )
 
 type (
@@ -175,10 +176,11 @@ func needsReplayableBody(cfg *retryConfig, req *http.Request) bool {
 }
 
 // bufferReplayableBody buffers the entire req.Body in memory and installs a
-// GetBody that rewinds to it. The original body is closed even when reading
-// it fails: nothing downstream will get the chance to.
+// GetBody that rewinds to it; a body already buffered by another httpx round
+// tripper is reused without copying. The original body is closed even when
+// reading it fails: nothing downstream will get the chance to.
 func bufferReplayableBody(req *http.Request) error {
-	body, err := io.ReadAll(req.Body)
+	body, err := bodybuf.ReadAll(req.Body, req.ContentLength, -1)
 	if err != nil {
 		_ = req.Body.Close() //nolint:errcheck // the read error is the one worth reporting
 
@@ -189,8 +191,8 @@ func bufferReplayableBody(req *http.Request) error {
 		return err
 	}
 
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+	req.Body = bodybuf.New(body)
+	req.GetBody = func() (io.ReadCloser, error) { return bodybuf.New(body), nil }
 
 	return nil
 }

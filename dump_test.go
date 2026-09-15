@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/go-artel/httpx/internal/bodybuf"
 )
 
 func TestRequestDumper(t *testing.T) {
@@ -251,4 +253,67 @@ func (c *countingReadCloser) Close() error {
 	c.closed = true
 
 	return nil
+}
+
+func TestDumpBodyBufferedInPlace(t *testing.T) {
+	t.Parallel()
+
+	payload := []byte("buffered once, dumped twice")
+
+	tests := []struct {
+		name        string
+		maxBodySize int
+		want        string
+	}{
+		{name: "fits", maxBodySize: 100, want: "buffered once, dumped twice"},
+		{name: "full", maxBodySize: -1, want: "buffered once, dumped twice"},
+		{name: "truncated", maxBodySize: 8, want: "buffered... truncated ..."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			body := bodybuf.New(payload)
+
+			restored, dump, err := dumpBody(body, int64(len(payload)), tt.maxBodySize)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(dump))
+			assert.Same(t, body, restored, "a buffered body is dumped in place")
+			assert.Equal(t, string(payload), string(body.Bytes()), "the dump must not consume the body")
+
+			// the dump is a copy: the body keeps yielding the original data
+			// whatever the caller does with the dump text
+			dump[0] = 'X'
+
+			got, err := io.ReadAll(restored)
+			require.NoError(t, err)
+			assert.Equal(t, string(payload), string(got))
+		})
+	}
+}
+
+func TestDumpBodyBufferedPartiallyRead(t *testing.T) {
+	t.Parallel()
+
+	body := bodybuf.New([]byte("head|tail"))
+	_, err := body.Read(make([]byte, 5))
+	require.NoError(t, err)
+
+	restored, dump, err := dumpBody(body, 9, -1)
+	require.NoError(t, err)
+	assert.Equal(t, "tail", string(dump), "only what the body still yields is dumped")
+
+	got, err := io.ReadAll(restored)
+	require.NoError(t, err)
+	assert.Equal(t, "tail", string(got))
+}
+
+func TestDumpBodyRestoresBufferedBody(t *testing.T) {
+	t.Parallel()
+
+	restored, dump, err := dumpBody(io.NopCloser(strings.NewReader("payload")), 7, 100)
+	require.NoError(t, err)
+	assert.Equal(t, "payload", string(dump))
+	assert.IsType(t, &bodybuf.Body{}, restored, "downstream dumps must find a buffered body")
 }

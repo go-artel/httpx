@@ -1,14 +1,13 @@
 package roundtrip
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 
 	"github.com/go-artel/httpx"
+	"github.com/go-artel/httpx/internal/bodybuf"
 )
 
 // ErrResponseBodyTooLarge is returned when the response body exceeds the maximum allowed size.
@@ -20,7 +19,9 @@ var ErrResponseBodyTooLarge = errors.New("response body too large")
 // return ErrResponseBodyTooLarge.
 //
 // The middleware reads the entire response body into memory to check its size,
-// so it should be used with caution for large response bodies.
+// so it should be used with caution for large response bodies. The buffered
+// body is recognised by the other httpx round trippers, so a logger or dumper
+// wrapping the limiter reuses it instead of reading it again.
 func ResponseBodySizeLimiter(limit int) func(http.RoundTripper) http.RoundTripper {
 	return func(next http.RoundTripper) http.RoundTripper {
 		fn := func(req *http.Request) (*http.Response, error) {
@@ -53,8 +54,7 @@ func ResponseBodySizeLimiter(limit int) func(http.RoundTripper) http.RoundTrippe
 				readLimit = math.MaxInt64
 			}
 
-			limitedReader := io.LimitReader(resp.Body, readLimit)
-			bodyBytes, readErr := io.ReadAll(limitedReader)
+			bodyBytes, readErr := bodybuf.ReadAll(resp.Body, resp.ContentLength, readLimit)
 			if readErr != nil {
 				readErr = fmt.Errorf("failed to read response body: %w", readErr)
 			}
@@ -72,7 +72,7 @@ func ResponseBodySizeLimiter(limit int) func(http.RoundTripper) http.RoundTrippe
 				return nil, fmt.Errorf("%w (limit: %d)", ErrResponseBodyTooLarge, limit)
 			}
 
-			resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			resp.Body = bodybuf.New(bodyBytes)
 
 			return resp, nil
 		}
